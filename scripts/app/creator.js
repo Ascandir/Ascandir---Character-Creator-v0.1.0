@@ -633,6 +633,8 @@ export class CharacterCreator extends ApplicationV2 {
     if (this.ft?.db) {
       for (const w of this.ft.db.baseitem) {
         if (!w.weapon || !w.mastery || w.rarity && w.rarity !== "none") continue;
+        // Nur die Grundwaffen des Spielerhandbuchs 2024 – keine Varianten, Partnered-Waffen oder Zukunftswaffen (XDMG)
+        if (w.source !== "XPHB") continue;
         if (w.weaponCategory === "martial" && !profMar && !d.grants.weapon.has(lc(w.name).replace(/[^a-z]/g, ""))) continue;
         if (w.weaponCategory === "simple" && !profSim) continue;
         const k = lc(w.name).replace(/[^a-z]/g, "");
