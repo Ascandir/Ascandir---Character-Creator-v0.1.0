@@ -11,7 +11,7 @@ import { onSocket } from "./build.js";
 const canUse = () => game.user.isGM || getConfig().allowPlayers;
 
 function canLevelUp(actor) {
-  return actor instanceof Actor && actor.type === "character" && actor.isOwner && (game.user.isGM || getConfig().allowLevelUp);
+  return actor?.documentName === "Actor" && actor.type === "character" && actor.isOwner && (game.user.isGM || getConfig().allowLevelUp);
 }
 
 function levelUp(actor, opts = {}) {
@@ -36,23 +36,55 @@ Hooks.once("init", () => {
 
 const shouldReplace = (actor) => getConfig().replaceSheetLevelUp && canLevelUp(actor);
 
-// Mit Advancements: dnd5e öffnet den AdvancementManager → stattdessen unseren Aufstieg öffnen.
-Hooks.on("dnd5e.preAdvancementManagerRender", (manager) => {
+// Mit Advancements: dnd5e baut einen AdvancementManager für die Stufenänderung und öffnet ihn.
+// Wir markieren ihn schon beim Bauen (forLevelChange) und öffnen beim Rendern stattdessen unseren Aufstieg.
+function redirectTarget(manager) {
   try {
-    if (manager._ascandirChecked) return;
-    manager._ascandirChecked = true;
-    const actor = manager.actor;
-    if (!actor || !shouldReplace(actor)) return;
+    if (manager?._ascandirRedirect) return manager._ascandirRedirect;
+    const actor = manager?.actor;
+    if (!actor || !shouldReplace(actor)) return null;
     const steps = manager.steps ?? [];
-    if (!steps.length || steps.some((st) => st.type !== "forward")) return;
+    if (!steps.length || steps.some((st) => st.type !== "forward")) return null;
     const last = steps[steps.length - 1];
-    const clsId = last?.class?.item?.id;
-    const real = clsId ? actor.items.get(clsId) : null;
-    if (!real || real.type !== "class") return; // neue Klasse per Drag & Drop o. ä. → normal weiter
-    if (!(Number(last.class.level) > Number(real.system.levels))) return;
-    setTimeout(() => { manager.close?.().catch?.(() => {}); levelUp(actor, { classItemId: real.id }); }, 0);
-    return false;
-  } catch (e) { console.warn(`${ID} | Stufenaufstieg-Umleitung`, e); }
+    const real = last?.class?.item?.id ? actor.items.get(last.class.item.id) : null;
+    if (!real || real.type !== "class" || !(Number(last.class.level) > Number(real.system.levels))) return null;
+    return { actor, classId: real.id };
+  } catch (e) { console.warn(`${ID} | Stufenaufstieg-Umleitung`, e); return null; }
+}
+
+function openInstead(manager, target) {
+  if (manager._ascandirDone) return;
+  manager._ascandirDone = true;
+  console.log(`${ID} | Stufenaufstieg aus dem Bogen → Ascandir-Aufstieg`, target.actor.name);
+  setTimeout(() => levelUp(target.actor, { classItemId: target.classId }), 0);
+}
+
+Hooks.once("ready", () => {
+  const AM = globalThis.dnd5e?.applications?.advancement?.AdvancementManager;
+  if (!AM) return console.warn(`${ID} | dnd5e AdvancementManager nicht gefunden – Umleitung des Stufenaufstiegs nicht möglich.`);
+  const origFor = AM.forLevelChange;
+  AM.forLevelChange = function (actor, classId, levelDelta, options = {}) {
+    const manager = origFor.call(this, actor, classId, levelDelta, options);
+    try {
+      const cls = actor?.items?.get(classId);
+      if (levelDelta > 0 && cls?.type === "class" && shouldReplace(actor)) manager._ascandirRedirect = { actor, classId };
+    } catch (e) { console.warn(`${ID} |`, e); }
+    return manager;
+  };
+  const origRender = AM.prototype.render;
+  AM.prototype.render = function (...args) {
+    const target = redirectTarget(this);
+    if (target) { openInstead(this, target); return this; }
+    return origRender.apply(this, args);
+  };
+});
+
+// Zusätzliche Absicherung über den dnd5e-Hook (falls ein anderes Modul render ersetzt)
+Hooks.on("dnd5e.preAdvancementManagerRender", (manager) => {
+  const target = redirectTarget(manager);
+  if (!target) return;
+  openInstead(manager, target);
+  return false;
 });
 
 // Ohne Advancements (dnd5e-Einstellung „Advancements deaktivieren“): direkte Stufenänderung abfangen.

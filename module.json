@@ -2,7 +2,7 @@
   "id": "ascandir-dnd5e-character-creator",
   "title": "Ascandir - Character Creator",
   "description": "Schritt-für-Schritt-Charaktererstellung für dnd5e, gemacht für Einsteiger: Name, Attribute (Würfeln mit Chat, Point Buy, Standardwerte, manuell), Rasse, Hintergrund, Klasse mit allen Entscheidungen, Bonustalent, Zauber, Ausrüstungsladen und Charakterprüfung. Inhalte kommen von 5e.tools (inkl. Partnered) und/oder aus euren Kompendien – der SL legt die erlaubten Quellen fest. Dazu: Stufenaufstieg mit Mehrklassen für alle Charaktere.",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "authors": [
     {
       "name": "Ascandir"
