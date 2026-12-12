@@ -38,6 +38,20 @@ const PLAYER_KINDS = ["race", "subrace", "background", "feat", "optionalfeature"
 const KIND_LABEL = { race: "Rassen", subrace: "Unterrassen", class: "Klassen", subclass: "Unterklassen", background: "Hintergründe", feat: "Talente", spell: "Zauber", optionalfeature: "Opt. Merkmale", item: "Gegenstände", baseitem: "Gegenstände" };
 
 export class CreatorSettings extends ApplicationV2 {
+  /**
+   * Robust öffnen: alte Aufrufe mit render(true) (z. B. aus dem Ascandir Manager) werden zu { force: true },
+   * und ist das Fenster schon offen, wird das vorhandene nach vorne geholt statt nichts zu tun.
+   */
+  render(options = {}, _options = {}) {
+    if (typeof options === "boolean") options = { ..._options, force: options };
+    const existing = foundry.applications?.instances?.get?.(this.id);
+    if (existing && existing !== this && existing.rendered) {
+      try { existing.bringToFront?.(); } catch (e) { /* egal */ }
+      return Promise.resolve(existing);
+    }
+    return super.render(options);
+  }
+
   static DEFAULT_OPTIONS = {
     id: "ascandir-cc-settings",
     tag: "form",
