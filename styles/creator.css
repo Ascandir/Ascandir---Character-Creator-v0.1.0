@@ -417,3 +417,15 @@
 button.ascandir-cc-open { flex: 1 1 100%; margin-top: 4px; background: linear-gradient(180deg, #9b3424, #7d2618); color: #fff; border: 1px solid #6b1f13; font-weight: 700; }
 button.ascandir-cc-open:hover { filter: brightness(1.08); }
 button.ascandir-cc-open i { margin-right: 4px; color: #ffd98f; }
+
+/* ---------- Stufenaufstieg ---------- */
+.cc-luclasses { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.ascandir-cc .cc-lucard { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 4px; text-align: left; height: auto; line-height: 1.3; padding: 12px 14px; border-radius: var(--cc-radius); border: 2px solid var(--cc-line); background: var(--cc-panel); color: var(--cc-ink); cursor: pointer; }
+.ascandir-cc .cc-lucard:hover { border-color: var(--cc-gold); box-shadow: none; }
+.ascandir-cc .cc-lucard.on { border-color: var(--cc-ok); box-shadow: 0 0 0 3px var(--cc-ok-soft); }
+.cc-lucard-top { display: flex; justify-content: space-between; align-items: center; font-size: 1.15em; }
+.cc-lulevel { font-weight: 800; color: var(--cc-accent); }
+.cc-lugains { font-size: .85em; color: var(--cc-ink-2); }
+.cc-lucard .cc-selected-badge { align-self: flex-start; margin-top: 4px; }
+.cc-hpresult { margin-top: 6px; padding: 10px 14px; border-radius: 9px; background: var(--cc-ok-soft); color: var(--cc-ok); font-size: 1.15em; }
+.ascandir-cc .cc-good { color: var(--cc-ok); font-weight: 700; }

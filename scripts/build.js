@@ -395,39 +395,8 @@ export async function assemble(app, d) {
     }
   }
 
-  // --- Wahlen der Klasse: Optionen, optionale Features, Item-Choices
-  for (const c of d.contribs) for (const ch of c.choices) {
-    const vals = Array.isArray(s.choices[ch.id]) ? s.choices[ch.id] : [];
-    if (ch.type === "option") {
-      for (const v of vals) {
-        const [kind, ref] = v.split("::");
-        const o = ch.options.find((x) => `${x.kind}::${x.ref}` === v);
-        if (!o) continue;
-        if (kind === "optfeature") {
-          const raw = catalog.ft?.find("optionalfeature", ref, "PHB");
-          const ent = raw ? { name: raw.name, raw, featureType: raw.featureType ?? [], source: raw.source, sourceName: catalog.ft.sources.info(raw.source).name } : null;
-          items.push(await optFeatureItem(app, ent, o));
-        }
-        else items.push(featureItem(catalog, { name: o.name, entries: o.entries, type: "class", subtype: "", requirements: ch.label, source: {} }));
-      }
-    } else if (ch.type === "optfeature") {
-      for (const uid of vals) { const ent = catalog.get(uid); if (ent) items.push(await optFeatureItem(app, ent)); }
-    } else if (ch.type === "itemChoice") {
-      for (const uuid of vals) { const o = await packDoc(uuid); if (o) items.push(o); }
-    }
-  }
-
-  // --- Talente
-  for (const f of d.feats) {
-    const data = await featData(app, f.ent);
-    if (!data) continue;
-    if (f.option) data.name = `${data.name} (${f.option.replace(/\b\w/g, (x) => x.toUpperCase())})`;
-    else {
-      const blk = s.choices[`${f.key}:spellblock`]?.[0];
-      if (blk) data.name = `${data.name} (${blk.replace(/ Spells$/, "")})`;
-    }
-    items.push(data);
-  }
+  // --- Wahlen der Klasse und Talente
+  items.push(...await choiceItems(app, d));
 
   // --- Zauber
   items.push(...await spellItems(app, d, clsIdent));
@@ -504,6 +473,46 @@ export async function assemble(app, d) {
   };
   if (cfg.folder && game.folders.get(cfg.folder)) actor.folder = cfg.folder;
   return actor;
+}
+
+/** Items für gewählte Optionen, optionale Features, Kompendium-Wahlen und Talente. */
+async function choiceItems(app, d) {
+  const { catalog, state: s } = app;
+  const items = [];
+  for (const c of d.contribs) for (const ch of c.choices) {
+    const vals = Array.isArray(s.choices[ch.id]) ? s.choices[ch.id] : [];
+    if (ch.type === "option") {
+      for (const v of vals) {
+        const [kind, ref] = v.split("::");
+        const o = ch.options.find((x) => `${x.kind}::${x.ref}` === v);
+        if (!o) continue;
+        if (kind === "optfeature") {
+          const raw = catalog.ft?.find("optionalfeature", ref, "PHB");
+          const ent = raw ? { name: raw.name, raw, featureType: raw.featureType ?? [], source: raw.source, sourceName: catalog.ft.sources.info(raw.source).name } : null;
+          items.push(await optFeatureItem(app, ent, o));
+        }
+        else items.push(featureItem(catalog, { name: o.name, entries: o.entries, type: "class", subtype: "", requirements: ch.label, source: {} }));
+      }
+    } else if (ch.type === "optfeature") {
+      for (const uid of vals) { const ent = catalog.get(uid); if (ent) items.push(await optFeatureItem(app, ent)); }
+    } else if (ch.type === "itemChoice") {
+      for (const uuid of vals) { const o = await packDoc(uuid); if (o) items.push(o); }
+    }
+  }
+
+  // --- Talente
+  for (const f of d.feats) {
+    const data = await featData(app, f.ent);
+    if (!data) continue;
+    if (f.option) data.name = `${data.name} (${f.option.replace(/\b\w/g, (x) => x.toUpperCase())})`;
+    else {
+      const blk = s.choices[`${f.key}:spellblock`]?.[0];
+      if (blk) data.name = `${data.name} (${blk.replace(/ Spells$/, "")})`;
+    }
+    items.push(data);
+  }
+
+  return items;
 }
 
 async function optFeatureItem(app, ent, o = null) {
@@ -594,4 +603,124 @@ export async function onSocket(msg) {
     pending.get(msg.requestId)?.resolve(msg);
     pending.delete(msg.requestId);
   }
+}
+
+/* -------------------------------------------- */
+/*  Stufenaufstieg anwenden                     */
+/* -------------------------------------------- */
+
+const toArr = (v) => (v instanceof Set ? [...v] : Array.isArray(v) ? [...v] : []);
+
+/**
+ * Wendet einen Stufenaufstieg auf den Actor an.
+ * @param {CharacterCreator} app  der Creator im Level-Up-Modus
+ * @param {object} d              Ergebnis von deriveLevelUp()
+ */
+export async function applyLevelUp(app, d) {
+  const { catalog, lu, state: s } = app;
+  const actor = lu.actor;
+  const N = lu.newClassLevel;
+  const target = lu.target;
+  const cls = catalog.get(s.cls.uid);
+  const sc = catalog.get(s.cls.sub);
+  const r = d.clsRules;
+  const items = [];
+  const hpRaw = lu.hp.method === "roll" ? Number(lu.hp.value) : lu.hp.method === "max" ? "max" : "avg";
+
+  // --- Klasse: bestehende steigern oder neue anlegen
+  let clsIdent = target.identifier;
+  if (target.itemId) {
+    const item = actor.items.get(target.itemId);
+    const src = item.toObject();
+    const isArr = Array.isArray(src.system.advancement);
+    const adv = isArr ? src.system.advancement : Object.values(src.system.advancement ?? {});
+    let hpA = adv.find((a) => a.type === "HitPoints");
+    if (!hpA) { hpA = { _id: rid(), type: "HitPoints", configuration: {}, value: {} }; adv.push(hpA); }
+    hpA.value = { ...(hpA.value ?? {}) };
+    // Fehlende frühere Stufen auffüllen, damit dnd5e die TP richtig rechnet
+    for (let i = 1; i < N; i++) if (hpA.value[i] == null) hpA.value[i] = i === 1 && actor.system.details?.originalClass === item.id ? "max" : "avg";
+    hpA.value[N] = hpRaw;
+    const update = { "system.levels": N };
+    update["system.advancement"] = isArr ? adv : Object.fromEntries(adv.map((a) => [a._id, a]));
+    await item.update(update);
+  } else {
+    clsIdent = cls.origin === "pack" ? cls.identifier : slug(cls.name);
+    if (cls.origin === "pack") {
+      const o = await packDoc(cls.uuid);
+      if (o) {
+        o.system.levels = 1;
+        const adv = Array.isArray(o.system.advancement) ? o.system.advancement : Object.values(o.system.advancement ?? {});
+        const hpA = adv.find((a) => a.type === "HitPoints");
+        if (hpA) hpA.value = { 1: hpRaw }; else adv.push({ _id: rid(), type: "HitPoints", configuration: {}, value: { 1: hpRaw } });
+        o.system.advancement = adv;
+        items.push(o);
+      }
+    } else {
+      const raw = cls.raw;
+      const sc0 = r.spellcasting;
+      items.push({
+        name: cls.name, type: "class", img: "icons/svg/shield.svg",
+        system: {
+          description: { value: "" }, source: sourceField(catalog, cls), identifier: clsIdent, levels: 1,
+          hd: { denomination: `d${r.hd}`, spent: 0, additional: "" },
+          primaryAbility: { value: [...new Set((raw.primaryAbility ?? []).flatMap((o) => Object.keys(o)))], all: false },
+          spellcasting: sc0?.progression ? { progression: DND5E_PROGRESSION[sc0.progression] ?? "none", ability: sc0.ability ?? "" } : { progression: "none", ability: "" },
+          advancement: [{ _id: rid(), type: "HitPoints", configuration: {}, value: { 1: hpRaw } }]
+        }
+      });
+    }
+  }
+
+  // --- Neue Unterklasse
+  if (sc && !target.subEnt) {
+    const sr = d.scRules;
+    if (sc.origin === "pack") { const o = await packDoc(sc.uuid); if (o) items.push(o); }
+    else {
+      const ss = sr.spellcasting;
+      items.push({ name: sc.name, type: "subclass", img: "icons/svg/aura.svg", system: { description: { value: sr.html }, source: sourceField(catalog, sc), identifier: slug(sc.name), classIdentifier: clsIdent, spellcasting: ss?.progression ? { progression: DND5E_PROGRESSION[ss.progression] ?? "none", ability: ss.ability ?? "" } : { progression: "none", ability: "" } } });
+    }
+  }
+
+  // --- Neue Fähigkeiten
+  for (const f of d.features) {
+    if (f.uuid) { const o = await packDoc(f.uuid); if (o) items.push(o); continue; }
+    if (lu.featureNames.has(lc(f.name)) && /^(ability score improvement|subclass feature|.* feature)$/i.test(f.name)) continue;
+    items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${f.from} ${f.level}`, source: sourceField(catalog, f.from === cls.name ? cls : sc ?? cls) }));
+  }
+
+  // --- Wahlen, Talente, Zauber
+  items.push(...await choiceItems(app, d));
+  const spells = await spellItems(app, d, clsIdent);
+  items.push(...spells.filter((sp) => !lu.spellNames.has(lc(sp.name))));
+
+  // --- Actor-Werte
+  const sys = actor.system;
+  const upd = {};
+  for (const a of ABILITIES) if (d.final[a] !== lu.scores[a]) upd[`system.abilities.${a}.value`] = d.final[a];
+  for (const a of d.grants.save.keys()) if (!lu.grants.save.has(a)) upd[`system.abilities.${a}.proficient`] = 1;
+  for (const k of d.grants.skill.keys()) if (!lu.grants.skill.has(k) && CONFIG.DND5E.skills[k]) upd[`system.skills.${k}.value`] = 1;
+  for (const k of d.grants.expertise.keys()) if (!lu.grants.expertise.has(k) && CONFIG.DND5E.skills[k]) upd[`system.skills.${k}.value`] = 2;
+  for (const k of d.grants.tool.keys()) {
+    if (lu.grants.tool.has(k) || String(k).startsWith("custom:")) continue;
+    upd[`system.tools.${k}`] = { value: d.grants.expertise.has(k) ? 2 : 1, ability: CONFIG.DND5E.tools?.[k]?.ability ?? "int" };
+  }
+  const union = (oldV, m) => [...new Set([...toArr(oldV), ...[...m.keys()].filter((k) => !String(k).startsWith("custom:"))])];
+  upd["system.traits.languages.value"] = union(sys.traits?.languages?.value, d.grants.language);
+  upd["system.traits.weaponProf.value"] = union(sys.traits?.weaponProf?.value, d.grants.weapon);
+  upd["system.traits.weaponProf.mastery.value"] = union(sys.traits?.weaponProf?.mastery?.value, d.grants.mastery);
+  upd["system.traits.armorProf.value"] = union(sys.traits?.armorProf?.value, d.grants.armor);
+  upd["system.traits.dr.value"] = union(sys.traits?.dr?.value, d.grants.resist);
+  upd["system.attributes.hp.value"] = (Number(sys.attributes?.hp?.value) || 0) + d.hpGain;
+  await actor.update(upd);
+  if (items.length) await actor.createEmbeddedDocuments("Item", items);
+
+  // --- Chat
+  const classes = actor.items.filter((i) => i.type === "class").map((i) => `${i.name} ${i.system.levels}`).join(" / ");
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker?.({ actor }) ?? { alias: actor.name },
+    content: `<div class="ascandir-cc-chat"><header><i class="fa-solid fa-arrow-up-right-dots"></i> Stufenaufstieg!</header>
+      <p><strong>${actor.name}</strong> ist jetzt Stufe ${s.startLevel} (${classes}).</p>
+      <p>+${d.hpGain} Trefferpunkte${items.length ? ` · ${items.length} neue Einträge` : ""}</p></div>`
+  });
+  return actor;
 }

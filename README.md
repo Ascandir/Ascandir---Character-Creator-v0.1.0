@@ -16,6 +16,18 @@ Schritt-für-Schritt-Charaktererstellung für **Foundry VTT v14** und **dnd5e 6.
 
 Danach wird der Charakter angelegt und sein Bogen geöffnet. Spieler ohne das Recht „Neue Akteure erstellen“ brauchen einen eingeloggten SL – das Modul legt den Charakter dann über den SL an.
 
+## Stufenaufstieg & Mehrklassen
+
+Im Charakterbogen unter **⋮ → Stufenaufstieg** (oder Rechtsklick auf den Charakter in der Akteursliste):
+
+1. **Klasse wählen** – bisherige Klasse steigern oder eine neue Klasse beginnen (Mehrklassen-Voraussetzungen werden geprüft, nur die Mehrklassen-Übungen kommen dazu)
+2. **Trefferpunkte** – Maximum, Durchschnitt oder Würfeln im Chat (der SL legt fest, was erlaubt ist)
+3. **Neue Fähigkeiten** – alles, was auf der neuen Klassenstufe dazukommt: Unterklasse, Attributserhöhung oder Talent, Kampfstil, Manöver, Anrufungen, Expertise, Waffenmeisterschaft …
+4. **Zauber** – nur die neu dazukommenden Zaubertricks und Zauber; bereits bekannte sind ausgeblendet
+5. **Zusammenfassung** – dann wird der Aufstieg auf den Charakter angewendet und im Chat angekündigt
+
+Funktioniert auch mit Charakteren, die mit Plutonium oder aus Kompendien gebaut wurden.
+
 ## Für den Spielleiter
 
 Spieleinstellungen → **Charaktercreator einrichten** (oder im Ascandir Manager):

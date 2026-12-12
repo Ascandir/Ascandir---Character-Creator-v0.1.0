@@ -12,7 +12,8 @@ import {
 } from "../rules.js";
 import { newState, clearChoices, baseScores, pointBuySpent, ensureRules, derive, spellBlocks, spellProblems, valueLabel } from "../state.js";
 import { chips, choiceHead, abilityChoice, sourceFilterBar, entityCard, sourceBadge, spellMeta, featCategoryLabel, abilityGrid } from "./widgets.js";
-import { buildCharacter } from "../build.js";
+import { buildCharacter, applyLevelUp } from "../build.js";
+import { readActor, deriveLevelUp, mcRequirementProblem } from "../levelup.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 const lc = (s) => String(s ?? "").toLowerCase();
@@ -29,8 +30,33 @@ export const STEPS = [
   { id: "summary", label: "Zusammenfassung", icon: "fa-clipboard-check", hint: "Alles prüfen" }
 ];
 
+export const LU_STEPS = [
+  { id: "lu-class", label: "Klasse wählen", icon: "fa-shield-halved", hint: "Weiter oder neue Klasse" },
+  { id: "lu-hp", label: "Trefferpunkte", icon: "fa-heart", hint: "Wie viel Leben dazukommt" },
+  { id: "lu-features", label: "Neue Fähigkeiten", icon: "fa-star", hint: "Was du jetzt lernst" },
+  { id: "spells", label: "Zauber", icon: "fa-wand-sparkles", hint: "Neue Magie" },
+  { id: "lu-summary", label: "Zusammenfassung", icon: "fa-clipboard-check", hint: "Aufstieg prüfen" }
+];
+const ALL_STEPS = [...STEPS, ...LU_STEPS];
+
 export class CharacterCreator extends ApplicationV2 {
   static #instance = null;
+
+  static #levelUps = new Map();
+
+  /** Stufenaufstieg für einen Charakter öffnen. */
+  static levelUp(actor) {
+    let app = this.#levelUps.get(actor.id);
+    if (!app) {
+      app = new CharacterCreator({ id: `ascandir-levelup-${actor.id}`, window: { title: `Stufenaufstieg: ${actor.name}`, icon: "fa-solid fa-arrow-up-right-dots" } }, { mode: "levelup", actor });
+      this.#levelUps.set(actor.id, app);
+    }
+    app.render({ force: true });
+    app.bringToFront?.();
+    return app;
+  }
+
+  static forgetLevelUp(actorId) { this.#levelUps.delete(actorId); }
 
   static open() {
     this.#instance ??= new CharacterCreator();
@@ -75,16 +101,21 @@ export class CharacterCreator extends ApplicationV2 {
       pickImage: CharacterCreator.#onPickImage,
       reload: CharacterCreator.#onReload,
       spellTab: CharacterCreator.#onSpellTab,
-      showMore: CharacterCreator.#onShowMore
+      showMore: CharacterCreator.#onShowMore,
+      luPick: CharacterCreator.#onLuPick,
+      luHp: CharacterCreator.#onLuHp
     }
   };
 
-  constructor(options = {}) {
+  constructor(options = {}, { mode = "create", actor = null } = {}) {
     super(options);
     this.cfg = getConfig();
-    const draft = game.user.getFlag(ID, "draft");
+    this.mode = mode;
+    this.actor = actor;
+    this.lu = null;
+    const draft = mode === "create" ? game.user.getFlag(ID, "draft") : null;
     this.state = draft?.version === 1 ? foundry.utils.mergeObject(newState(this.#stateSettings()), draft.state, { inplace: false }) : newState(this.#stateSettings());
-    this.step = draft?.step ?? "name";
+    this.step = mode === "levelup" ? "lu-class" : (draft?.step ?? "name");
     this.openCard = {};
     this.search = "";
     this.showSources = false;
@@ -146,6 +177,7 @@ export class CharacterCreator extends ApplicationV2 {
   async _prepareContext() {
     if (!this.catalog && !this.loading) { this.loading = { text: "Starte …", f: 0 }; this.#load(); }
     if (!this.catalog) return { loading: this.loading };
+    if (this.mode === "levelup") return this.#prepareLevelUp();
     await ensureRules(this.state, this.catalog);
     // Regeln für aufgeklappte Karten nachladen
     for (const uid of Object.values(this.openCard)) { const e = this.catalog.get(uid); if (e) await this.catalog.rules(e); }
@@ -161,8 +193,22 @@ export class CharacterCreator extends ApplicationV2 {
     return { d };
   }
 
+  async #prepareLevelUp() {
+    if (!this.lu) this.lu = await readActor(this.actor, this.catalog);
+    await ensureRules(this.state, this.catalog);
+    for (const uid of Object.values(this.openCard)) { const e = this.catalog.get(uid); if (e) await this.catalog.rules(e); }
+    const clsOpen = this.catalog.get(this.openCard["lu-class"]);
+    if (clsOpen?.origin === "5et" && !this.fluffCache.has(clsOpen.uid)) this.fluffCache.set(clsOpen.uid, await this.ft.classFluff(clsOpen.raw));
+    const d = deriveLevelUp(this);
+    d.blocks = spellBlocks(this.state, this.catalog, d);
+    d.problems.push(...spellProblems(this.state, d));
+    this.d = d;
+    return { d };
+  }
+
   get visibleSteps() {
     const d = this.d;
+    if (this.mode === "levelup") return LU_STEPS.filter((s) => s.id !== "spells" || !d || d.blocks?.length > 0);
     return STEPS.filter((s) => {
       if (s.id === "feats") return this.cfg.bonusFeat;
       if (s.id === "spells") return !d || d.blocks?.length > 0;
@@ -206,18 +252,20 @@ export class CharacterCreator extends ApplicationV2 {
 
     el.innerHTML = `
       <aside class="cc-rail">
-        <div class="cc-rail-head"><i class="fa-solid fa-hat-wizard"></i><div><div class="cc-rail-title">Charakter-Erschaffung</div><div class="cc-rail-sub">Schritt ${idx + 1} von ${steps.length}</div></div></div>
+        <div class="cc-rail-head"><i class="fa-solid fa-hat-wizard"></i><div><div class="cc-rail-title">${this.mode === "levelup" ? "Stufenaufstieg" : "Charakter-Erschaffung"}</div><div class="cc-rail-sub">Schritt ${idx + 1} von ${steps.length}</div></div></div>
         <ol class="cc-steps">${rail}</ol>
-        <button type="button" class="cc-btn ghost small cc-restart" data-action="restart"><i class="fa-solid fa-arrow-rotate-left"></i> Neu beginnen</button>
+        ${this.mode === "levelup" ? "" : `<button type="button" class="cc-btn ghost small cc-restart" data-action="restart"><i class="fa-solid fa-arrow-rotate-left"></i> Neu beginnen</button>`}
       </aside>
       <section class="cc-main">
-        <header class="cc-main-head"><h1><i class="fa-solid ${STEPS.find((s) => s.id === this.step)?.icon}"></i> ${esc(STEPS.find((s) => s.id === this.step)?.label)}</h1></header>
+        <header class="cc-main-head"><h1><i class="fa-solid ${ALL_STEPS.find((s) => s.id === this.step)?.icon}"></i> ${esc(ALL_STEPS.find((s) => s.id === this.step)?.label)}</h1></header>
         <div class="cc-scroll">${body}</div>
         <footer class="cc-nav">
           <button type="button" class="cc-btn" data-action="prev" ${idx === 0 ? "disabled" : ""}><i class="fa-solid fa-arrow-left"></i> Zurück</button>
           <div class="cc-nav-msg">${missing.length ? `<i class="fa-solid fa-circle-info"></i> ${esc(missing[0].text)}${missing.length > 1 ? ` <span class="cc-muted">(+${missing.length - 1} weitere)</span>` : ""}` : ""}</div>
           ${isLast
-            ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-feather-pointed"></i> Charakter erstellen</button>`
+            ? (this.mode === "levelup"
+              ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-arrow-up-right-dots"></i> Aufstieg abschließen</button>`
+              : `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-feather-pointed"></i> Charakter erstellen</button>`)
             : `<button type="button" class="cc-btn primary" data-action="next" ${missing.length ? "data-blocked=\"1\"" : ""}>Weiter <i class="fa-solid fa-arrow-right"></i></button>`}
         </footer>
       </section>
@@ -261,6 +309,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   #save() {
+    if (this.mode !== "create") return;
     clearTimeout(this._saveT);
     this._saveT = setTimeout(() => game.user.setFlag(ID, "draft", { version: 1, step: this.step, state: this.state }).catch(() => {}), 600);
   }
@@ -272,6 +321,7 @@ export class CharacterCreator extends ApplicationV2 {
   /* -------------------------------------------- */
 
   #renderMiniSheet(d) {
+    if (this.mode === "levelup") return this.#renderLuSheet(d);
     const s = this.state;
     const c = this.catalog;
     const race = c.get(s.race.uid), sub = c.get(s.race.sub), bg = c.get(s.background.uid), cls = c.get(s.cls.uid), sc = c.get(s.cls.sub);
@@ -308,6 +358,10 @@ export class CharacterCreator extends ApplicationV2 {
       case "spells": return this.#stepSpells(d);
       case "shop": return this.#stepShop(d);
       case "summary": return this.#stepSummary(d);
+      case "lu-class": return this.#stepLuClass(d);
+      case "lu-hp": return this.#stepLuHp(d);
+      case "lu-features": return this.#stepLuFeatures(d);
+      case "lu-summary": return this.#stepLuSummary(d);
       default: return "";
     }
   }
@@ -492,6 +546,7 @@ export class CharacterCreator extends ApplicationV2 {
     // Doppelte Namen (Legacy + 2024) beide zeigen, 2024 zuerst
     feats.sort((a, b) => a.name.localeCompare(b.name) || (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0));
     const taken = new Map(d.feats.filter((f) => !f.key.startsWith(ch.id)).map((f) => [lc(f.ent.name), f.label]));
+    if (this.mode === "levelup") for (const n of this.lu.featNames) if (!taken.has(n)) taken.set(n, "schon vorhanden");
     const rows = feats.map((f) => {
       const on = selected.includes(f.uid);
       const probs = f.origin === "5et" ? featPrereqProblems(f.raw, { level: L, scores: d.final }) : [];
@@ -940,12 +995,13 @@ export class CharacterCreator extends ApplicationV2 {
     const cs = b.casting;
     const st = this.state.spells.cls ?? { cantrips: [], spells: [], prepared: [] };
     const clsEnt = this.catalog.get(this.state.cls.uid);
-    const list = this.#filtered(this.catalog.classSpellList(clsEnt, d.clsRules, { maxLevel: cs.maxLevel, expanded: b.expanded }));
+    let list = this.#filtered(this.catalog.classSpellList(clsEnt, d.clsRules, { maxLevel: cs.maxLevel, expanded: b.expanded }));
+    if (this.mode === "levelup") list = list.filter((sp) => !this.lu.spellNames.has(lc(sp.name)));
     const always = b.always.map((f) => this.catalog.spellByRef(f.uid)).filter(Boolean);
     const cantrips = list.filter((s) => s.level === 0).sort((a, b2) => a.name.localeCompare(b2.name));
     const leveled = list.filter((s) => s.level > 0).sort((a, b2) => a.level - b2.level || a.name.localeCompare(b2.name));
     const spellCap = cs.mode === "spellbook" ? cs.spellbook : cs.mode === "known" ? cs.known : cs.prepared;
-    const spellLabel = cs.mode === "spellbook" ? "Zauberbuch" : cs.mode === "known" ? "Bekannte Zauber" : "Vorbereitete Zauber";
+    const spellLabel = (cs.levelUp ? "Neu: " : "") + (cs.mode === "spellbook" ? "Zauberbuch" : cs.mode === "known" ? "Bekannte Zauber" : "Vorbereitete Zauber");
     const tab = this.spellTab.cls ?? (cs.cantrips ? "c" : "s");
     let html = `<section class="cc-panel cc-spellblock"><h2 class="cc-h2"><i class="fa-solid fa-book"></i> ${esc(b.label)}</h2>
       <div class="cc-facts">
@@ -956,7 +1012,7 @@ export class CharacterCreator extends ApplicationV2 {
       </div>`;
     if (always.length) html += `<div class="cc-fixed">Immer vorbereitet: ${always.map((s) => `<a class="cc-ref" data-ref-kind="spell" data-ref="${esc(`${s.name}|${s.source}`)}">${esc(s.name)}</a>`).join(", ")}</div>`;
     html += `<div class="cc-tabs">
-      ${cs.cantrips ? `<button type="button" class="${tab === "c" ? "on" : ""}" data-action="spellTab" data-block="cls" data-tab="c">Zaubertricks <span class="cc-counter ${st.cantrips.length >= cs.cantrips ? "done" : ""}">${st.cantrips.length}/${cs.cantrips}</span></button>` : ""}
+      ${cs.cantrips ? `<button type="button" class="${tab === "c" ? "on" : ""}" data-action="spellTab" data-block="cls" data-tab="c">${cs.levelUp ? "Neue " : ""}Zaubertricks <span class="cc-counter ${st.cantrips.length >= cs.cantrips ? "done" : ""}">${st.cantrips.length}/${cs.cantrips}</span></button>` : ""}
       ${spellCap ? `<button type="button" class="${tab === "s" ? "on" : ""}" data-action="spellTab" data-block="cls" data-tab="s">${spellLabel} <span class="cc-counter ${st.spells.length >= spellCap ? "done" : ""}">${st.spells.length}/${spellCap}</span></button>` : ""}
       ${cs.mode === "spellbook" && cs.prepared ? `<span class="cc-hint">Davon vorbereitet: <span class="cc-counter ${st.prepared.length >= cs.prepared ? "done" : ""}">${st.prepared.length}/${cs.prepared}</span> (Stern anklicken)</span>` : ""}
     </div>
@@ -1380,7 +1436,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   #currentSourceIds() {
-    const map = { race: "race", background: "background", class: "class", feats: "feat", shop: null };
+    const map = { race: "race", background: "background", class: "class", "lu-class": "class", feats: "feat", shop: null };
     const k = map[this.step];
     const ents = k ? this.catalog.list(k) : [...(this.shop5et ?? []), ...(this.shopPackItems ?? [])];
     return [...new Set(ents.map((e) => e.source))];
@@ -1503,6 +1559,7 @@ export class CharacterCreator extends ApplicationV2 {
   static async #onReload() { this.loading = null; this.catalog = null; await this.render(); }
 
   static async #onCreate() {
+    if (this.mode === "levelup") return this.#finishLevelUp();
     const d = this.d;
     const errors = d.problems.filter((p) => p.severity === "error");
     if (!this.state.name.trim()) { ui.notifications.warn("Bitte gib deinem Charakter zuerst einen Namen."); this.#go("name"); return this.render(); }
@@ -1531,6 +1588,252 @@ export class CharacterCreator extends ApplicationV2 {
       console.error(e);
       ui.notifications.error(`Der Charakter konnte nicht erstellt werden: ${e.message}`);
       if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fa-solid fa-feather-pointed"></i> Charakter erstellen`; }
+    }
+  }
+
+
+  /* -------------------------------------------- */
+  /*  Stufenaufstieg                              */
+  /* -------------------------------------------- */
+
+  #renderLuSheet(d) {
+    const lu = this.lu, a = this.actor;
+    const t = lu.target;
+    const classes = lu.classes.map((c) => `${c.name} ${c.itemId === t?.itemId ? `${c.level} → ${c.level + 1}` : c.level}`);
+    if (t && !t.itemId) classes.push(`${this.catalog.get(t.uid)?.name ?? "?"} 1 (neu)`);
+    const hpNow = Number(a.system.attributes?.hp?.max ?? a.system.attributes?.hp?.value) || 0;
+    const line = (icon, label, val) => `<div class="cc-ms-line"><i class="fa-solid ${icon}"></i><span>${esc(label)}</span><strong>${val}</strong></div>`;
+    return `<div class="cc-ms">
+      <div class="cc-ms-portrait"><img src="${esc(a.img || "icons/svg/mystery-man.svg")}" alt=""></div>
+      <div class="cc-ms-name">${esc(a.name)}</div>
+      <div class="cc-ms-sub">Stufe ${lu.total}${t ? ` → <strong>${lu.total + 1}</strong>` : ""}</div>
+      ${abilityGrid(d.final, { bonus: d.bonus })}
+      ${line("fa-shield-halved", "Klassen", esc(classes.join(" / ")) || "–")}
+      ${line("fa-heart", "Trefferpunkte (max.)", `${hpNow}${d.hpGain ? ` <span class="cc-good">+${d.hpGain}</span>` : ""}`)}
+      ${line("fa-graduation-cap", "Übungsbonus", `+${profBonus(t ? lu.total + 1 : lu.total)}`)}
+      <div class="cc-ms-problems">${d.problems.filter((p) => p.severity === "error").length
+        ? `<i class="fa-solid fa-list-check"></i> ${d.problems.filter((p) => p.severity === "error").length} offene Punkte`
+        : `<i class="fa-solid fa-circle-check"></i> Bereit zum Aufstieg`}</div></div>`;
+  }
+
+  #mcProblems(ent) {
+    if (!this.cfg.mcPrereq) return [];
+    const out = [];
+    const scores = this.lu.scores;
+    const own = this.catalog.rulesSync(ent)?.mcRequirements ?? ent.raw?.multiclassing?.requirements;
+    const p1 = mcRequirementProblem(own, scores);
+    if (p1) out.push(`${ent.name} braucht ${p1}`);
+    for (const c of this.lu.classes) {
+      const req = this.catalog.rulesSync(c.ent)?.mcRequirements;
+      const p2 = mcRequirementProblem(req, scores);
+      if (p2) out.push(`deine Klasse ${c.name} braucht ${p2}`);
+    }
+    return out;
+  }
+
+  #stepLuClass(d) {
+    const lu = this.lu;
+    if (!lu.classes.length) return `<div class="cc-panel"><p>Dieser Charakter hat noch keine Klasse. Nutze für neue Charaktere den Charaktercreator.</p></div>`;
+    if (lu.total >= 20) return `<div class="cc-panel"><p><strong>${esc(this.actor.name)}</strong> hat bereits Stufe 20 erreicht – höher geht es nicht.</p></div>`;
+    const t = lu.target;
+    const cur = lu.classes.map((c) => `${c.name} ${c.level}${c.subItem ? ` (${c.subItem.name})` : ""}`).join(" / ");
+    let html = `<div class="cc-intro"><div class="cc-intro-icon"><i class="fa-solid fa-arrow-up-right-dots"></i></div><div>
+      <h2>Zeit für Stufe ${lu.total + 1}!</h2><p><strong>${esc(this.actor.name)}</strong> ist zurzeit Stufe ${lu.total}: ${esc(cur)}.</p>
+      <p class="cc-muted">Wähle, in welcher Klasse die neue Stufe dazukommt. Du kannst deine bisherige Klasse steigern oder eine neue Klasse beginnen (Mehrklassen).</p></div></div>
+      <h3 class="cc-h3"><i class="fa-solid fa-angles-up"></i> Bisherige Klasse steigern</h3><div class="cc-luclasses">`;
+    for (const c of lu.classes) {
+      const r = this.catalog.rulesSync(c.ent);
+      const N = c.level + 1;
+      const gains = (r?.features ?? []).filter((f) => f.level === N && !f.gainSubclass).map((f) => f.name);
+      const subGains = (this.catalog.rulesSync(c.subEnt)?.features ?? []).filter((f) => f.level === N).map((f) => f.name);
+      if (!c.subEnt && r && N >= (r.subclassLevel ?? 3)) gains.push(`${r.subclassTitle ?? "Unterklasse"} wählen`);
+      const on = t?.itemId === c.itemId;
+      html += `<button type="button" class="cc-lucard ${on ? "on" : ""}" data-action="luPick" data-uid="${esc(c.ent.uid)}" data-item="${c.itemId}">
+        <div class="cc-lucard-top"><strong>${esc(c.name)}</strong><span class="cc-lulevel">${c.level} <i class="fa-solid fa-arrow-right"></i> ${N}</span></div>
+        <span class="cc-muted">${c.subItem ? esc(c.subItem.name) : ""}${c.ent.fromActor ? " · Regeln aus dem Charakter" : ""}</span>
+        <span class="cc-lugains">${[...gains, ...subGains].length ? `Neu: ${esc([...gains, ...subGains].join(", "))}` : "Keine neuen Klassenmerkmale auf dieser Stufe"}</span>
+        ${on ? '<span class="cc-selected-badge"><i class="fa-solid fa-check"></i> Gewählt</span>' : ""}</button>`;
+    }
+    html += `</div>`;
+    if (this.cfg.allowMulticlass) {
+      const owned = new Set(lu.classes.map((c) => lc(c.name)));
+      const list = this.#filtered(this.catalog.list("class").filter((c) => !owned.has(lc(c.name)))).sort((a, b) => a.name.localeCompare(b.name) || (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0));
+      html += `<h3 class="cc-h3"><i class="fa-solid fa-code-branch"></i> Neue Klasse beginnen (Mehrklassen)</h3>
+        <p class="cc-hint">Du bekommst Stufe 1 der neuen Klasse – aber nur einen Teil ihrer Übungen. Für Mehrklassen musst du meist Mindestwerte (z. B. 13) in den Hauptattributen erfüllen.</p>
+        ${sourceFilterBar(this, this.catalog.list("class"))}<div class="cc-cards cc-searchable">`;
+      for (const c of list) {
+        const probs = this.#mcProblems(c);
+        const open = this.openCard["lu-class"] === c.uid;
+        const on = t?.uid === c.uid && !t.itemId;
+        const r = this.catalog.rulesSync(c);
+        let body = "";
+        if (open && r) {
+          const mp = r.mcProfs ?? {};
+          const rows = [];
+          if (mp.armor?.fixed?.length) rows.push(["Rüstung", mp.armor.fixed.map((k) => valueLabel("armor", k)).join(", ")]);
+          if (mp.weapon?.fixed?.length) rows.push(["Waffen", mp.weapon.fixed.map((k) => valueLabel("weapon", k)).join(", ")]);
+          if (mp.skill?.choices?.length) rows.push(["Fertigkeiten", `${mp.skill.choices.reduce((a, x) => a + x.count, 0)} nach Wahl`]);
+          if (mp.tool?.fixed?.length || mp.tool?.choices?.length) rows.push(["Werkzeuge", [...(mp.tool.fixed ?? []).map((k) => valueLabel("tool", k)), ...(mp.tool.choices ?? []).map((x) => `${x.count} nach Wahl`)].join(", ")]);
+          body = `${probs.length ? `<p class="cc-warn-text"><i class="fa-solid fa-triangle-exclamation"></i> Voraussetzung nicht erfüllt: ${esc(probs.join("; "))}</p>` : `<p class="cc-good"><i class="fa-solid fa-circle-check"></i> Voraussetzungen erfüllt.</p>`}
+            <h3 class="cc-h3">Das bekommst du beim Einstieg</h3>
+            ${rows.length ? `<div class="cc-facts">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("")}</div>` : '<p class="cc-muted">Keine zusätzlichen Übungen.</p>'}
+            <div class="cc-traits">${(r.features ?? []).filter((f) => f.level === 1).map((f) => `<details class="cc-trait"><summary><span class="cc-lv">1</span> ${esc(f.name)}</summary>${f.entries?.length ? this.catalog.html(f.entries) : (f.html ?? "")}</details>`).join("")}</div>
+            ${on ? `<div class="cc-chosen-bar"><i class="fa-solid fa-circle-check"></i> Gewählt</div>` : `<div class="cc-select-bar"><button type="button" class="cc-btn primary" data-action="luPick" data-uid="${esc(c.uid)}" ${probs.length ? "disabled" : ""}><i class="fa-solid fa-check"></i> Als neue Klasse wählen</button></div>`}`;
+        }
+        const meta = `${r ? `Trefferwürfel W${r.hd}` : ""}${probs.length ? ` · <span class="cc-warn-text">Voraussetzung fehlt</span>` : ""}`;
+        html += entityCard(c, { open, selected: on, thumb: false, meta, body }).replace('data-action="toggleCard"', 'data-action="toggleCard" data-slot="lu-class"');
+      }
+      html += `</div>`;
+    }
+    return html;
+  }
+
+  #stepLuHp(d) {
+    const lu = this.lu, t = lu.target;
+    if (!t) return `<p class="cc-muted">Wähle zuerst eine Klasse.</p>`;
+    const hd = t.hd;
+    const avg = Math.floor(hd / 2) + 1;
+    const conMod = mod(d.final.con);
+    const allowed = this.cfg.luHp ?? { max: true, avg: true, roll: true };
+    const opt = (m, label, val, icon, hint) => allowed[m] ? `<button type="button" class="cc-method ${lu.hp.method === m ? "on" : ""}" data-action="luHp" data-method="${m}"><i class="fa-solid ${icon}"></i><strong>${label}${val != null ? `: ${val}` : ""}</strong><span>${hint}</span></button>` : "";
+    return `<div class="cc-panel"><p>Dein Trefferwürfel für <strong>${esc(this.catalog.get(t.uid)?.name ?? "")}</strong> ist ein <strong>W${hd}</strong>. Dazu kommt dein Konstitutionsmodifikator (${signed(conMod)}).</p>
+      <div class="cc-methods">
+        ${opt("max", "Maximum", hd, "fa-arrow-up", "Volle Punkte – sehr großzügig.")}
+        ${opt("avg", "Durchschnitt", avg, "fa-scale-balanced", "Fester Wert, kein Risiko.")}
+        ${opt("roll", "Würfeln", lu.hp.method === "roll" ? lu.hp.value : null, "fa-dice", lu.hp.method === "roll" ? "Klicke nochmal, um neu zu würfeln." : "Glück oder Pech – der Wurf erscheint im Chat.")}
+      </div>
+      ${lu.hp.value != null ? `<div class="cc-hpresult"><i class="fa-solid fa-heart"></i> ${lu.hp.value} ${signed(conMod)} = <strong>+${d.hpGain} Trefferpunkte</strong></div>` : ""}</div>`;
+  }
+
+  #stepLuFeatures(d) {
+    const lu = this.lu, t = lu.target;
+    if (!t) return `<p class="cc-muted">Wähle zuerst eine Klasse.</p>`;
+    const clsEnt = this.catalog.get(t.uid);
+    const r = d.clsRules;
+    let html = `<p class="cc-lead">Das bekommst du mit <strong>${esc(clsEnt.name)} Stufe ${lu.newClassLevel}</strong>:</p>`;
+    if (lu.isNew) {
+      const fixed = [];
+      for (const type of ["armor", "weapon", "skill", "tool"]) for (const k of r.mcProfs?.[type]?.fixed ?? []) fixed.push(valueLabel(type, k));
+      if (fixed.length) html += `<div class="cc-fixed"><i class="fa-solid fa-plus"></i> Neue Übung: ${fixed.map((x) => `<span class="cc-pill">${esc(x)}</span>`).join(" ")}</div>`;
+    }
+    html += d.features.length
+      ? `<div class="cc-traits">${d.features.map((f) => `<details class="cc-trait"><summary><span class="cc-lv">${f.level}</span> ${esc(f.name)} <span class="cc-muted">· ${esc(f.from)}</span></summary>${f.entries?.length ? this.catalog.html(f.entries) : (f.html ?? "")}</details>`).join("")}</div>`
+      : `<p class="cc-muted">Auf dieser Stufe kommen keine neuen Merkmale dazu${d.casting ? " – aber neue Zauber" : ""}.</p>`;
+    const c = d.contribs.find((x) => x.key === "cls");
+    if (c?.choices.length) {
+      html += `<div class="cc-choices"><h3 class="cc-h3"><i class="fa-solid fa-hand-pointer"></i> Deine Auswahl</h3>`;
+      for (const ch of c.choices) html += ch.type === "subclass" ? this.#subclassPicker(clsEnt, r, d) : this.#renderChoice(ch, d, c);
+      html += `</div>`;
+    }
+    return html;
+  }
+
+  #stepLuSummary(d) {
+    const lu = this.lu, t = lu.target;
+    if (!t) return `<p class="cc-muted">Wähle zuerst eine Klasse.</p>`;
+    const clsEnt = this.catalog.get(t.uid);
+    const sc = this.catalog.get(this.state.cls.sub);
+    const newOf = (type) => [...d.grants[type].keys()].filter((k) => !lu.grants[type].has(k));
+    const ab = ABILITIES.filter((a) => d.final[a] !== lu.scores[a]).map((a) => `${ABILITY_LABEL[a]} ${lu.scores[a]} → ${d.final[a]}`);
+    const profs = [
+      ["Fertigkeiten", newOf("skill").map((k) => valueLabel("skill", k))],
+      ["Expertise", newOf("expertise").map((k) => valueLabel("skill", k))],
+      ["Werkzeuge", newOf("tool").map((k) => valueLabel("tool", k))],
+      ["Sprachen", newOf("language").map((k) => valueLabel("language", k))],
+      ["Rüstung", newOf("armor").map((k) => valueLabel("armor", k))],
+      ["Waffen", newOf("weapon").map((k) => (["sim", "mar"].includes(k) ? valueLabel("weapon", k) : this.#weaponName(k)))],
+      ["Waffenmeisterschaft", newOf("mastery").map((k) => this.#weaponName(k))]
+    ].filter(([, v]) => v.length);
+    const feats = d.feats.map((f) => `<li class="${f.duplicate ? "cc-dup" : ""}">${f.duplicate ? '<i class="fa-solid fa-triangle-exclamation"></i> ' : ""}<strong>${esc(f.ent.name)}</strong></li>`).join("");
+    const opts = [];
+    for (const c of d.contribs) for (const ch of c.choices) {
+      const vals = Array.isArray(this.state.choices[ch.id]) ? this.state.choices[ch.id] : [];
+      if (ch.type === "optfeature") vals.forEach((u) => opts.push(this.catalog.get(u)?.name ?? u));
+      if (ch.type === "option") vals.forEach((v) => opts.push(ch.options.find((o) => `${o.kind}::${o.ref}` === v)?.name ?? v));
+      if (ch.type === "itemChoice") vals.forEach((u) => opts.push(fromUuidSync(u)?.name ?? u));
+    }
+    const spellNames = [...(this.state.spells.cls?.cantrips ?? []), ...(this.state.spells.cls?.spells ?? []), ...Object.entries(this.state.spells).filter(([k]) => k !== "cls").flatMap(([, v]) => v)].map((u) => this.catalog.get(u)?.name).filter(Boolean);
+    const errors = d.problems.filter((p) => p.severity === "error"), warns = d.problems.filter((p) => p.severity === "warn");
+    const stepLabel = (id) => ALL_STEPS.find((x) => x.id === id)?.label ?? id;
+    const plist = (arr, cls2) => arr.map((p) => `<li class="${cls2}"><span>${esc(p.text)}</span>${p.step && p.step !== "lu-summary" ? `<button type="button" class="cc-link" data-action="goto" data-step="${p.step}">→ ${esc(stepLabel(p.step))}</button>` : ""}</li>`).join("");
+    return `<div class="cc-summary">
+      <div class="cc-sum-head"><img src="${esc(this.actor.img)}" alt=""><div><h2>${esc(this.actor.name)}</h2>
+        <p>Stufe ${lu.total} → <strong>${lu.total + 1}</strong> · ${esc(clsEnt.name)} ${lu.newClassLevel}${lu.isNew ? " (neue Klasse)" : ""}${sc ? ` · ${esc(sc.name)}` : ""}</p>
+        <div class="cc-sum-stats"><span><i class="fa-solid fa-heart"></i> +${d.hpGain} TP</span><span><i class="fa-solid fa-graduation-cap"></i> Übung +${d.prof}</span></div></div></div>
+      ${errors.length || warns.length ? `<div class="cc-check"><h3 class="cc-h3"><i class="fa-solid fa-list-check"></i> Prüfung</h3><ul>${plist(errors, "err")}${plist(warns, "warn")}</ul></div>` : `<div class="cc-check ok"><i class="fa-solid fa-circle-check"></i> Alles ausgewählt – bereit zum Aufstieg.</div>`}
+      <div class="cc-sum-grid">
+        <section class="cc-panel"><h3 class="cc-h3">Neue Merkmale</h3>${d.features.length ? `<ul class="cc-sumlist">${d.features.map((f) => `<li>${esc(f.name)}</li>`).join("")}</ul>` : '<p class="cc-muted">Keine.</p>'}
+          ${opts.length ? `<h3 class="cc-h3">Gewählte Optionen</h3><ul class="cc-sumlist">${opts.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : ""}</section>
+        <section class="cc-panel"><h3 class="cc-h3">Werte & Übungen</h3><div class="cc-facts">
+          ${ab.length ? `<div><span>Attribute</span><strong>${esc(ab.join(", "))}</strong></div>` : ""}
+          ${profs.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v.join(", "))}</strong></div>`).join("") || (ab.length ? "" : '<p class="cc-muted">Keine Änderungen.</p>')}</div></section>
+        <section class="cc-panel"><h3 class="cc-h3">Talente</h3>${feats ? `<ul class="cc-sumlist">${feats}</ul>` : '<p class="cc-muted">Keine neuen Talente.</p>'}</section>
+        <section class="cc-panel"><h3 class="cc-h3">Neue Zauber</h3>${spellNames.length ? `<p>${esc(spellNames.join(", "))}</p>` : '<p class="cc-muted">Keine.</p>'}</section>
+      </div></div>`;
+  }
+
+  static async #onLuPick(ev, target) {
+    const lu = this.lu;
+    const uid = target.dataset.uid;
+    const itemId = target.dataset.item || null;
+    const ent = this.catalog.get(uid);
+    if (!ent) return;
+    await this.catalog.rules(ent);
+    const existing = itemId ? lu.classes.find((c) => c.itemId === itemId) : null;
+    const r = this.catalog.rulesSync(ent);
+    lu.target = { uid, itemId, identifier: existing?.identifier ?? null, subEnt: existing?.subEnt ?? null, hd: existing?.hd ?? r?.hd ?? 8 };
+    lu.isNew = !existing;
+    lu.newClassLevel = existing ? existing.level + 1 : 1;
+    lu.hp = { method: null, value: null };
+    const allowed = Object.entries(this.cfg.luHp ?? {}).filter(([, v]) => v).map(([k]) => k);
+    if (allowed.length === 1 && allowed[0] !== "roll") lu.hp = { method: allowed[0], value: allowed[0] === "max" ? lu.target.hd : Math.floor(lu.target.hd / 2) + 1 };
+    this.state.cls = { uid, sub: existing?.subEnt?.uid ?? null };
+    this.state.startLevel = lu.total + 1;
+    this.state.choices = {};
+    this.state.spells = {};
+    this.openCard["lu-class"] = null;
+    await this.render();
+  }
+
+  static async #onLuHp(ev, target) {
+    const lu = this.lu;
+    const m = target.dataset.method;
+    const hd = lu.target?.hd ?? 8;
+    if (m === "max") lu.hp = { method: m, value: hd };
+    else if (m === "avg") lu.hp = { method: m, value: Math.floor(hd / 2) + 1 };
+    else {
+      const r = await new Roll(`1d${hd}`).evaluate();
+      lu.hp = { method: "roll", value: r.total };
+      await r.toMessage({ speaker: { alias: this.actor.name }, flavor: `Trefferpunkte für Stufe ${lu.total + 1} (W${hd})` });
+    }
+    await this.render();
+  }
+
+  async #finishLevelUp() {
+    const d = this.d;
+    if (!this.lu.target) { ui.notifications.warn("Wähle zuerst eine Klasse."); this.#go("lu-class"); return this.render(); }
+    if (this.lu.hp.value == null) { ui.notifications.warn("Lege zuerst die Trefferpunkte fest."); this.#go("lu-hp"); return this.render(); }
+    const errors = d.problems.filter((p) => p.severity === "error");
+    if (errors.length) {
+      const ok = await foundry.applications.api.DialogV2.confirm({
+        window: { title: "Offene Punkte" },
+        content: `<p>Es sind noch ${errors.length} Punkte offen:</p><ul>${errors.map((p) => `<li>${esc(p.text)}</li>`).join("")}</ul><p>Trotzdem aufsteigen?</p>`,
+        yes: { label: "Trotzdem aufsteigen" }, no: { label: "Zurück", default: true }
+      });
+      if (!ok) return;
+    }
+    const btn = this.element.querySelector('[data-action="create"]');
+    if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Wird angewendet …`; }
+    try {
+      await applyLevelUp(this, d);
+      ui.notifications.info(`${this.actor.name} ist jetzt Stufe ${this.state.startLevel}!`);
+      CharacterCreator.forgetLevelUp(this.actor.id);
+      await this.close();
+      this.actor.sheet?.render(true);
+    } catch (e) {
+      console.error(e);
+      ui.notifications.error(`Der Aufstieg konnte nicht angewendet werden: ${e.message}`);
+      if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fa-solid fa-arrow-up-right-dots"></i> Aufstieg abschließen`; }
     }
   }
 

@@ -9,6 +9,15 @@ import { onSocket } from "./build.js";
 
 const canUse = () => game.user.isGM || getConfig().allowPlayers;
 
+function canLevelUp(actor) {
+  return actor instanceof Actor && actor.type === "character" && actor.isOwner && (game.user.isGM || getConfig().allowLevelUp);
+}
+
+function levelUp(actor) {
+  if (!canLevelUp(actor)) return ui.notifications.warn("Du darfst diesen Charakter nicht aufsteigen lassen.");
+  return CharacterCreator.levelUp(actor);
+}
+
 function open() {
   if (!canUse()) return ui.notifications.warn("Der Spielleiter hat den Charaktercreator für Spieler deaktiviert.");
   return CharacterCreator.open();
@@ -19,7 +28,7 @@ Hooks.once("init", () => {
 });
 
 Hooks.once("ready", () => {
-  game.modules.get(ID).api = { open, openSettings: () => new CreatorSettings().render({ force: true }) };
+  game.modules.get(ID).api = { open, levelUp, openSettings: () => new CreatorSettings().render({ force: true }) };
   game.socket.on(`module.${ID}`, onSocket);
   if (!game.user.isGM && getConfig().autoOpen && getConfig().allowPlayers && !game.user.character) setTimeout(open, 1500);
   console.log(`${ID} | v${game.modules.get(ID)?.version} bereit`);
@@ -38,10 +47,34 @@ Hooks.on("renderActorDirectory", (app, html) => {
   target.append(btn);
 });
 
+/** Charakterbogen (ApplicationV2): Eintrag „Stufenaufstieg“ im ⋮-Menü. */
+Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
+  const actor = app.document ?? app.actor;
+  if (!canLevelUp(actor)) return;
+  if (controls.some((c) => c.action === "ascandirLevelUp")) return;
+  if (app.options?.actions && !app.options.actions.ascandirLevelUp) app.options.actions.ascandirLevelUp = () => levelUp(actor);
+  controls.push({ action: "ascandirLevelUp", icon: "fa-solid fa-arrow-up-right-dots", label: "Stufenaufstieg", onClick: () => levelUp(actor) });
+});
+
+/** Rechtsklick in der Akteursliste. */
+Hooks.on("getActorContextOptions", (app, options) => {
+  options.push({
+    name: "Stufenaufstieg",
+    icon: '<i class="fa-solid fa-arrow-up-right-dots"></i>',
+    condition: (li) => canLevelUp(game.actors.get((li instanceof HTMLElement ? li : li[0])?.dataset?.entryId)),
+    callback: (li) => levelUp(game.actors.get((li instanceof HTMLElement ? li : li[0])?.dataset?.entryId))
+  });
+});
+
 /** Ascandir Manager: Knöpfe registrieren. */
 Hooks.on("ascandirManager.register", (manager) => {
   manager.registerTools(ID, [
     { name: "open", title: "Charakter erstellen", icon: "fa-solid fa-hat-wizard", onClick: () => open() },
+    { name: "levelup", title: "Stufenaufstieg (gewählter Token oder eigener Charakter)", icon: "fa-solid fa-arrow-up-right-dots", onClick: () => {
+      const actor = canvas?.tokens?.controlled?.[0]?.actor ?? game.user.character;
+      if (!actor) return ui.notifications.warn("Wähle einen Token aus oder weise dir einen Charakter zu.");
+      levelUp(actor);
+    } },
     { name: "settings", title: "Charaktercreator einrichten", icon: "fa-solid fa-sliders", gm: true, onClick: () => new CreatorSettings().render({ force: true }) }
   ]);
 });

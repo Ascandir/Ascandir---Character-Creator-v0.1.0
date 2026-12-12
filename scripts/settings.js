@@ -170,6 +170,16 @@ export class CreatorSettings extends ApplicationV2 {
         <label class="cc-field"><span>Voreingestellte Startstufe</span><input type="number" name="defaultLevel" min="1" max="20" value="${c.defaultLevel}"></label>
         <label class="cc-field"><span>TP ab Stufe 2</span><select name="hpMode"><option value="avg" ${c.hpMode === "avg" ? "selected" : ""}>Durchschnitt</option><option value="max" ${c.hpMode === "max" ? "selected" : ""}>Maximum</option></select></label>
       </div>
+      <h2 class="cc-h2"><i class="fa-solid fa-arrow-up-right-dots"></i> Stufenaufstieg</h2>
+      ${this.#check("allowLevelUp", "Spieler dürfen ihre Charaktere selbst aufsteigen lassen", c.allowLevelUp, "Knopf „Stufenaufstieg“ im Charakterbogen (⋮-Menü) und im Rechtsklick-Menü der Akteursliste.")}
+      ${this.#check("allowMulticlass", "Mehrklassen erlauben", c.allowMulticlass)}
+      ${this.#check("mcPrereq", "Mehrklassen-Voraussetzungen prüfen (z. B. STÄ 13)", c.mcPrereq)}
+      <p class="cc-hint">Trefferpunkte beim Aufstieg – Spieler wählen zwischen den erlaubten Varianten:</p>
+      <div class="cc-set-grid">
+        ${this.#check("lu_max", "Maximum", c.luHp?.max)}
+        ${this.#check("lu_avg", "Durchschnitt", c.luHp?.avg)}
+        ${this.#check("lu_roll", "Würfeln (im Chat)", c.luHp?.roll)}
+      </div>
       <h2 class="cc-h2"><i class="fa-solid fa-star"></i> Talente</h2>
       ${this.#check("bonusFeat", "Bonustalent auf Stufe 1 schenken", c.bonusFeat, "Spieler wählen ein Herkunftstalent oder ein Talent bis Stufe 4. Es gibt keine Attributswerterhöhung, auch wenn sie im Talent steht. Ist das aus, wird der Schritt übersprungen.")}`;
   }
@@ -236,6 +246,11 @@ export class CreatorSettings extends ApplicationV2 {
     c.defaultLevel = Math.min(c.maxLevel, Math.max(1, num("defaultLevel", 1)));
     c.hpMode = str("hpMode");
     c.bonusFeat = bool("bonusFeat");
+    c.allowLevelUp = bool("allowLevelUp");
+    c.allowMulticlass = bool("allowMulticlass");
+    c.mcPrereq = bool("mcPrereq");
+    c.luHp = { max: mb("lu_max", c.luHp?.max ?? true), avg: mb("lu_avg", c.luHp?.avg ?? true), roll: mb("lu_roll", c.luHp?.roll ?? true) };
+    if (!Object.values(c.luHp).some(Boolean)) c.luHp.avg = true;
     c.shopMode = str("shopMode");
     c.shopMaxRarity = str("shopMaxRarity");
     c.allowPlayers = bool("allowPlayers");

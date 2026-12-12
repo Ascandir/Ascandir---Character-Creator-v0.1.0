@@ -143,6 +143,16 @@ export class Catalog {
 
   get(uid) { return this.byUid.get(uid) ?? null; }
 
+  /** 5e.tools-Eintrag auch außerhalb der freigegebenen Quellen verfügbar machen (z. B. Klasse eines bestehenden Charakters). */
+  ensure5et(kind, raw) {
+    const extra = kind === "subclass"
+      ? { className: raw.className, classSource: raw.classSource ?? "PHB", _uidSuffix: `@${keyOf(raw.className, raw.classSource)}` }
+      : { edition: raw.edition ?? "classic" };
+    const e = entity(kind, "5et", raw.name, raw.source, { raw, ...extra, ...this.srcInfo(raw.source) });
+    if (!this.byUid.has(e.uid)) this.byUid.set(e.uid, e);
+    return this.byUid.get(e.uid);
+  }
+
   list(kind) { return this.lists[kind] ?? []; }
 
   subclassesFor(cls) {
@@ -430,7 +440,19 @@ export class Catalog {
       return { level: f.level, extra };
     });
     const se = c.startingEquipment ?? {};
+    // Mehrklassen-Proficiencies
+    const mcg = c.multiclassing?.proficienciesGained ?? {};
+    const mcProfs = {
+      skill: parseProfs(mcg.skills, "skill"),
+      tool: parseProfs(mcg.toolProficiencies, "tool"),
+      language: { fixed: [], choices: [] },
+      weapon: { fixed: (mcg.weapons ?? []).map((w) => weaponProfKey(w)).filter(Boolean), choices: [] },
+      armor: { fixed: (mcg.armor ?? []).map((a) => ARMOR_PROF[lc(stripTags(String(a?.proficiency ?? a)))]).filter(Boolean) },
+      save: { fixed: [] }, mixed: []
+    };
     return {
+      mcProfs,
+      mcRequirements: c.multiclassing?.requirements ?? null,
       html: "",
       hd: c.hd?.faces ?? 8,
       profs,

@@ -105,7 +105,7 @@ export async function ensureRules(state, catalog) {
   }
 }
 
-function sel(state, id) {
+export function sel(state, id) {
   const v = state.choices[id];
   return Array.isArray(v) ? v : [];
 }
@@ -123,18 +123,9 @@ export function contributors(state, catalog, settings) {
   const clsEnt = catalog.get(state.cls.uid);
   const scEnt = catalog.get(state.cls.sub);
 
-  const addFeatContributor = (parentKey, step, featEnt, { option = null, noAbility = false, label } = {}) => {
-    if (!featEnt) return;
-    const r = catalog.rulesSync(featEnt);
-    if (!r) return;
-    const c = { key: parentKey, step, label: label ?? `Talent: ${featEnt.name}`, ent: featEnt, rules: r, kind: "feat", option, noAbility, choices: [] };
-    pushProfChoices(c, r, L);
-    if (!noAbility && r.ability?.length) c.choices.push({ id: `${c.key}:ability`, type: "ability", label: "Attributswerterhöhung", alts: r.ability });
-    // Talent mit mehreren Zauberblöcken (Magic Initiate): Block wählen, falls nicht vorgegeben
-    const named = (r.addSpells ?? []).filter((b) => b.name);
-    if (named.length > 1 && !option) c.choices.push({ id: `${c.key}:spellblock`, type: "spellblock", label: "Zauberliste", count: 1, from: named.map((b) => b.name) });
-    if (r.expertise) c.choices.push({ id: `${c.key}:expertise`, type: "expertise", label: "Expertise", count: r.expertise, from: null });
-    out.push(c);
+  const addFeatContributor = (parentKey, step, featEnt, opts = {}) => {
+    const c = makeFeatContributor(catalog, parentKey, step, featEnt, opts, L);
+    if (c) out.push(c);
   };
 
   // --- Rasse
@@ -231,12 +222,27 @@ export function contributors(state, catalog, settings) {
   return out;
 }
 
+/** Beitragender für ein Talent (mit seinen eigenen Wahlen). */
+export function makeFeatContributor(catalog, parentKey, step, featEnt, { option = null, noAbility = false, label } = {}, L = 1) {
+  if (!featEnt) return null;
+  const r = catalog.rulesSync(featEnt);
+  if (!r) return null;
+  const c = { key: parentKey, step, label: label ?? `Talent: ${featEnt.name}`, ent: featEnt, rules: r, kind: "feat", option, noAbility, choices: [] };
+  pushProfChoices(c, r, L);
+  if (!noAbility && r.ability?.length) c.choices.push({ id: `${c.key}:ability`, type: "ability", label: "Attributswerterhöhung", alts: r.ability });
+  // Talent mit mehreren Zauberblöcken (Magic Initiate): Block wählen, falls nicht vorgegeben
+  const named = (r.addSpells ?? []).filter((b) => b.name);
+  if (named.length > 1 && !option) c.choices.push({ id: `${c.key}:spellblock`, type: "spellblock", label: "Zauberliste", count: 1, from: named.map((b) => b.name) });
+  if (r.expertise) c.choices.push({ id: `${c.key}:expertise`, type: "expertise", label: "Expertise", count: r.expertise, from: null });
+  return c;
+}
+
 function featEntFor(catalog, f) {
   if (f.uuid) return catalog.get(`pack:feat:${f.uuid}`) ?? catalog.byUid.get(`pack:feat:${f.uuid}`) ?? null;
   return catalog.featByRef(f.uid);
 }
 
-function pushProfChoices(c, r, L) {
+export function pushProfChoices(c, r, L) {
   const p = r.profs ?? {};
   const add = (type, label) => (p[type]?.choices ?? []).forEach((ch, i) => {
     if (ch.level != null && ch.level > L) return;
@@ -249,7 +255,7 @@ function pushProfChoices(c, r, L) {
   (p.mixed ?? []).forEach((ch, i) => c.choices.push({ id: `${c.key}:mixed:${i}`, type: "mixed", label: "Fertigkeiten oder Werkzeuge", count: ch.count, from: ch.from }));
 }
 
-function pushItemChoice(c, ic, L, prefix = null) {
+export function pushItemChoice(c, ic, L, prefix = null) {
   let n = 0;
   for (const [lv, cnt] of Object.entries(ic.counts ?? {})) if (Number(lv) <= L) n += cnt;
   if (!n) return;
@@ -403,7 +409,7 @@ export function derive(state, catalog, settings) {
   return { contribs, base, bonus, final, grants, takenBefore, feats, problems, level: L, prof: profBonus(L), casting, hp, clsRules, scRules };
 }
 
-function applyAbility(bonus, v, alts) {
+export function applyAbility(bonus, v, alts) {
   if (!alts?.length) return;
   const alt = alts[v?.alt ?? 0];
   if (!alt) return;
@@ -414,7 +420,7 @@ function applyAbility(bonus, v, alts) {
   });
 }
 
-function abilityComplete(v, alts) {
+export function abilityComplete(v, alts) {
   if (!alts?.length) return true;
   const alt = alts[v?.alt ?? 0];
   if (!alt) return false;
@@ -436,12 +442,12 @@ export function spellBlocks(state, catalog, d) {
     const clsEnt = catalog.get(state.cls.uid);
     const expanded = [];
     for (const blk of d.scRules?.addSpells ?? []) {
-      const res = resolveAdditionalSpells(blk, L);
+      const res = resolveAdditionalSpells(blk, d.classLevel ?? L);
       expanded.push(...res.expanded);
     }
     const always = [];
     for (const blk of d.scRules?.addSpells ?? []) {
-      const res = resolveAdditionalSpells(blk, L);
+      const res = resolveAdditionalSpells(blk, d.classLevel ?? L);
       always.push(...res.fixed.filter((f) => f.how === "prepared" || f.how === "known"));
     }
     out.push({ id: "cls", kind: "class", label: `${clsEnt.name}${state.cls.sub ? ` – ${catalog.get(state.cls.sub)?.name}` : ""}`, casting: d.casting, expanded, always });

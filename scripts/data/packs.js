@@ -134,15 +134,25 @@ export async function packRules(ent, catalog) {
     doc, html: await enrich(sys.description?.value), img: doc.img,
     profs, traits: [], features: [], ability: [], feats: { fixed: [], choices: [] }, itemChoices: [],
     grantedSpells: [], asiLevels: [], scales: [], resist: { fixed: [], choices: [] }, addSpells: [],
-    size: null, edition: "modern", isPack: true
+    size: null, edition: "modern", isPack: true, mcProfs: emptyProfs()
   };
 
   for (const a of advs) {
     const cfg = a.configuration ?? {};
     const level = a.level ?? 0;
-    if (a.classRestriction === "secondary") continue;
+    if (a.classRestriction === "secondary" && a.type !== "Trait") continue;
     switch (a.type) {
       case "Trait": {
+        // Mehrklassen-Proficiencies (secondary) getrennt sammeln, für die Hauptklasse (primary) nur normal
+        if (a.classRestriction !== "primary" && level <= 1 && !["expertise", "mastery"].includes(cfg.mode)) {
+          for (const g of cfg.grants ?? []) { const t = expandTrait(g); if (rules.mcProfs[t.type]?.fixed) rules.mcProfs[t.type].fixed.push(...t.keys); }
+          for (const c of cfg.choices ?? []) {
+            const pool = []; let type = null;
+            for (const p of c.pool ?? []) { const t = expandTrait(p); type ??= t.type; pool.push(...t.keys); }
+            if (rules.mcProfs[type]?.choices) rules.mcProfs[type].choices.push({ count: c.count ?? 1, from: [...new Set(pool)], level: 1 });
+          }
+        }
+        if (a.classRestriction === "secondary") break;
         const mode = cfg.mode ?? "default";
         for (const g of cfg.grants ?? []) {
           const t = expandTrait(g);
