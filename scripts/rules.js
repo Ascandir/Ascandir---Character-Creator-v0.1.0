@@ -83,6 +83,7 @@ export const TOOL_BY_KEY = {};
 for (const [n, t] of Object.entries(TOOLS)) TOOL_BY_KEY[t.key] ??= { ...t, name: n };
 export const toolKey = (name) => TOOLS[String(name).toLowerCase()]?.key ?? null;
 const TOOL_ANY = { anyArtisansTool: "art", anyMusicalInstrument: "music", anyGamingSet: "game", anyTool: null, any: null };
+const TOOL_CAT_NAMES = { "musical instrument": "music", "musical instruments": "music", "gaming set": "game", "gaming sets": "game", "artisan's tools": "art", "artisan tools": "art", "tool": null, "tools": null };
 export const toolsOfCat = (cat) => [...new Set(Object.values(TOOLS).filter((t) => !cat || t.cat === cat).map((t) => t.key))];
 
 /* ---------------- Sprachen ---------------- */
@@ -173,6 +174,7 @@ export function parseProfs(arr, kind) {
             if (f === "anySkill") from.push(...Object.values(SKILLS).map((s) => s.key));
             else if (f in TOOL_ANY || f === "anyTool") from.push(...toolsOfCat(TOOL_ANY[f]));
             else if (f === "anyStandard" || f === "other") from.push(...standardLanguages());
+            else if (TOOL_CAT_NAMES[String(f).toLowerCase()] !== undefined) from.push(...toolsOfCat(TOOL_CAT_NAMES[String(f).toLowerCase()]));
             else { const key = keyFn(f); if (key) from.push(key); }
           }
           out.choices.push({ count: c.count ?? 1, from: [...new Set(from)] });

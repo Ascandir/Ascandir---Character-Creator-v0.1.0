@@ -9,7 +9,7 @@ import { packCasting } from "./data/packs.js";
 import {
   ABILITIES, ABILITY_LABEL, ABILITY_SHORT, mod, profBonus, featPrereqProblems, FEAT_CATEGORY
 } from "./rules.js";
-import { makeFeatContributor, pushItemChoice, applyAbility, abilityComplete, sel } from "./state.js";
+import { makeFeatContributor, pushItemChoice, applyAbility, abilityComplete, sel, blockLabel } from "./state.js";
 
 const lc = (s) => String(s ?? "").toLowerCase();
 const slug = (s) => lc(s).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -185,6 +185,7 @@ export function deriveLevelUp(app) {
     // Expertise
     for (const e of r.expertise ?? []) if (e.level === N || (e.extra ?? []).includes(N)) c.choices.push({ id: `cls:expertise:${N}`, type: "expertise", label: `Expertise (${clsEnt.name} ${N})`, count: 2, from: null });
     for (const e of r.profs?.expertise ?? []) if (e.level === N) c.choices.push({ id: `cls:pexp:${N}`, type: "expertise", label: "Expertise", count: e.count, from: e.from });
+    if ((sr?.addSpells ?? []).length > 1) c.choices.push({ id: "sub:spellblock", type: "spellblock", label: `${scEnt.name}: Variante`, count: 1, from: sr.addSpells.map(blockLabel) });
     contribs.push(c);
     if (sr) contribs.push({ key: "sub", step: "lu-features", label: scEnt.name, ent: scEnt, rules: sr, kind: "subclass", choices: [] });
 

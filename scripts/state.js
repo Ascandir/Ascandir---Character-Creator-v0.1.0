@@ -138,6 +138,7 @@ export function contributors(state, catalog, settings) {
       void r;
       if ((merged.size ?? []).length > 1) c.choices.push({ id: "race:size", type: "size", label: "Größe", count: 1, from: merged.size });
       if (merged.lineages?.length) c.choices.push({ id: "race:lineage", type: "lineage", label: "Abstammung / Erbe", count: 1, from: merged.lineages });
+      else if ((merged.addSpells ?? []).length > 1) c.choices.push({ id: "race:spellblock", type: "spellblock", label: "Zauber-Variante", count: 1, from: merged.addSpells.map(blockLabel) });
       if (merged.ability?.length && !(settings.originAsiFromBackground && merged.edition === "one")) c.choices.push({ id: "race:ability", type: "ability", label: "Attributswerterhöhung", alts: merged.ability });
       pushProfChoices(c, merged, L);
       merged.resist?.choices?.forEach((ch, i) => c.choices.push({ id: `race:resist:${i}`, type: "resist", label: "Resistenz", count: ch.count, from: ch.from }));
@@ -203,6 +204,7 @@ export function contributors(state, catalog, settings) {
       for (const e of r.expertise ?? []) { if (e.level <= L) expLevels.add(e.level); for (const x of e.extra ?? []) if (x <= L) expLevels.add(x); }
       [...expLevels].sort((a, b) => a - b).forEach((lv) => c.choices.push({ id: `cls:expertise:${lv}`, type: "expertise", label: `Expertise (Stufe ${lv})`, count: 2, from: null }));
       for (const e of r.profs?.expertise ?? []) if (e.level <= L) c.choices.push({ id: `cls:pexp:${e.level}`, type: "expertise", label: `Expertise (Stufe ${e.level})`, count: e.count, from: e.from });
+      if ((sr?.addSpells ?? []).length > 1) c.choices.push({ id: "sub:spellblock", type: "spellblock", label: `${scEnt.name}: Variante`, count: 1, from: sr.addSpells.map(blockLabel) });
       out.push(c);
       if (sr) out.push({ key: "sub", step: "class", label: scEnt.name, ent: scEnt, rules: sr, kind: "subclass", choices: [] });
       // Talente aus Klassenwahlen
@@ -231,8 +233,8 @@ export function makeFeatContributor(catalog, parentKey, step, featEnt, { option 
   pushProfChoices(c, r, L);
   if (!noAbility && r.ability?.length) c.choices.push({ id: `${c.key}:ability`, type: "ability", label: "Attributswerterhöhung", alts: r.ability });
   // Talent mit mehreren Zauberblöcken (Magic Initiate): Block wählen, falls nicht vorgegeben
-  const named = (r.addSpells ?? []).filter((b) => b.name);
-  if (named.length > 1 && !option) c.choices.push({ id: `${c.key}:spellblock`, type: "spellblock", label: "Zauberliste", count: 1, from: named.map((b) => b.name) });
+  const blocks = r.addSpells ?? [];
+  if (blocks.length > 1 && !option) c.choices.push({ id: `${c.key}:spellblock`, type: "spellblock", label: "Zauber-Variante", count: 1, from: blocks.map(blockLabel) });
   if (r.expertise) c.choices.push({ id: `${c.key}:expertise`, type: "expertise", label: "Expertise", count: r.expertise, from: null });
   return c;
 }
@@ -435,37 +437,64 @@ export function abilityComplete(v, alts) {
  * Alle Stellen, an denen Zauber gewählt werden: Klasse + additionalSpells von Rasse/Talenten/Unterklasse.
  * @returns {Array<{id, label, kind:"class"|"extra", cantrips, spells, fixed:[], choices:[]}>}
  */
+/** Anzeigename eines additionalSpells-Blocks (Name oder enthaltene Zauber). */
+export function blockLabel(b, i = 0) {
+  if (b?.name) return b.name;
+  const names = [];
+  const walk = (v) => {
+    if (typeof v === "string") names.push(v.split("|")[0].split("#")[0].replace(/\b\w/g, (x) => x.toUpperCase()));
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object" && !v.choose && !v.all) Object.values(v).forEach(walk);
+  };
+  for (const k of ["known", "innate", "prepared"]) if (b?.[k]) walk(b[k]);
+  return names.length ? [...new Set(names)].slice(0, 3).join(", ") : `Variante ${i + 1}`;
+}
+
+/** Bei mehreren Zauberblöcken nur den gewählten verwenden. */
+function pickBlocks(state, c, blocks) {
+  if (blocks.length <= 1) return blocks;
+  if (c.kind === "race" && c.rules.lineages?.length) {
+    const lin = sel(state, "race:lineage")[0];
+    return blocks.filter((b) => !b.name || b.name === lin);
+  }
+  if (c.kind === "feat" && c.option) {
+    const hit = blocks.find((b) => b.name && lc(b.name).startsWith(lc(c.option)));
+    return hit ? [hit] : [];
+  }
+  const want = sel(state, `${c.key}:spellblock`)[0];
+  const hit = blocks.find((b, i) => blockLabel(b, i) === want);
+  return hit ? [hit] : [];
+}
+
 export function spellBlocks(state, catalog, d) {
   const out = [];
   const L = state.startLevel;
+  const CL = d.classLevel ?? L;
+  const subC = d.scRules ? { key: "sub", kind: "subclass", rules: d.scRules } : null;
+  const subBlocks = subC ? pickBlocks(state, subC, d.scRules.addSpells ?? []) : [];
   if (d.casting && d.clsRules) {
     const clsEnt = catalog.get(state.cls.uid);
     const expanded = [];
-    for (const blk of d.scRules?.addSpells ?? []) {
-      const res = resolveAdditionalSpells(blk, d.classLevel ?? L);
-      expanded.push(...res.expanded);
-    }
     const always = [];
-    for (const blk of d.scRules?.addSpells ?? []) {
-      const res = resolveAdditionalSpells(blk, d.classLevel ?? L);
+    for (const blk of subBlocks) {
+      const res = resolveAdditionalSpells(blk, CL);
+      expanded.push(...res.expanded);
       always.push(...res.fixed.filter((f) => f.how === "prepared" || f.how === "known"));
     }
     out.push({ id: "cls", kind: "class", label: `${clsEnt.name}${state.cls.sub ? ` – ${catalog.get(state.cls.sub)?.name}` : ""}`, casting: d.casting, expanded, always });
   }
+  // Unterklasse ohne Zauberwirken der Klasse (z. B. Pfad des Riesen): wie Zusatzzauber behandeln
+  const extraSub = d.casting && d.clsRules ? [] : subBlocks;
   for (const c of d.contribs) {
-    let blocks = c.rules.addSpells ?? [];
-    if (!blocks.length) continue;
-    if (c.kind === "subclass") continue; // schon in der Klasse berücksichtigt
-    // Abstammung / Option / gewählte Liste
-    if (c.kind === "race" && c.rules.lineages?.length) {
-      const lin = sel(state, "race:lineage")[0];
-      blocks = blocks.filter((b) => !b.name || b.name === lin);
+    if (c.kind === "subclass") {
+      extraSub.forEach((b, bi) => {
+        const res = resolveAdditionalSpells(b, CL);
+        if (!res.fixed.length && !res.choices.length) return;
+        out.push({ id: `sub-as${bi}`, kind: "extra", label: `${c.label}${b.name ? ` – ${b.name}` : ""}`, fixed: res.fixed, choices: res.choices, ability: res.ability, contributor: "sub" });
+      });
+      continue;
     }
-    const named = blocks.filter((b) => b.name);
-    if (named.length > 1 && c.kind === "feat") {
-      const pick = c.option ? named.find((b) => lc(b.name).startsWith(lc(c.option))) : named.find((b) => b.name === sel(state, `${c.key}:spellblock`)[0]);
-      blocks = pick ? [pick] : [];
-    } else if (named.length > 1 && c.kind !== "race") blocks = [named[0]];
+    const blocks = pickBlocks(state, c, c.rules.addSpells ?? []);
     blocks.forEach((b, bi) => {
       const res = resolveAdditionalSpells(b, L);
       if (!res.fixed.length && !res.choices.length) return;
@@ -473,6 +502,20 @@ export function spellBlocks(state, catalog, d) {
     });
   }
   return out;
+}
+
+/** Alle Einträge der gewählten Startausrüstung eines Bereichs ("cls" oder "bg"). */
+export function chosenEquipment(state, scope, rules) {
+  const eq = rules?.equipment;
+  const st = state.equip?.[scope];
+  if (!eq || !st || st.mode !== "equip") return [];
+  const out = [];
+  eq.rows.forEach((row, ri) => {
+    out.push(...row.fixed.map((it, ii) => ({ ...it, _key: `${ri}:_:${ii}` })));
+    const L = st.rows[ri];
+    if (L && row.options[L]) out.push(...row.options[L].map((it, ii) => ({ ...it, _key: `${ri}:${L}:${ii}` })));
+  });
+  return out.map((it) => (it.kind === "equipmentType" ? { ...it, picks: Array.from({ length: it.qty }, (_, q) => st.picks[`${it._key}:${q}`]).filter(Boolean) } : it));
 }
 
 /** Offene Punkte im Zauber-Schritt. */

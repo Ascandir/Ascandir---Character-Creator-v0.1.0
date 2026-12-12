@@ -10,7 +10,7 @@ import {
   ABILITIES, ABILITY_LABEL, ABILITY_SHORT, POINT_BUY_COST, STANDARD_ARRAY, mod, signed, profBonus, SKILL_BY_KEY,
   SIZE_LABEL, DAMAGE_LABEL, EQUIPMENT_TYPE_LABEL, formatCp, FEAT_CATEGORY, featPrereqProblems, SCHOOL_LABEL
 } from "../rules.js";
-import { newState, clearChoices, baseScores, pointBuySpent, ensureRules, derive, spellBlocks, spellProblems, valueLabel } from "../state.js";
+import { chosenEquipment, newState, clearChoices, baseScores, pointBuySpent, ensureRules, derive, spellBlocks, spellProblems, valueLabel } from "../state.js";
 import { chips, choiceHead, abilityChoice, sourceFilterBar, entityCard, sourceBadge, spellMeta, featCategoryLabel, abilityGrid } from "./widgets.js";
 import { buildCharacter, applyLevelUp } from "../build.js";
 import { applyTheme } from "../settings.js";
@@ -163,14 +163,22 @@ export class CharacterCreator extends ApplicationV2 {
       console.error(e);
       this.loading = { error: e.message ?? String(e) };
     }
-    this.render();
+    this.#renderWhenReady();
+  }
+
+  /** Erst neu zeichnen, wenn das Fenster fertig aufgebaut ist (sonst kollidieren zwei Renders). */
+  #renderWhenReady(tries = 0) {
+    if (this.rendered && this.element) return this.render().catch((e) => reportError(e));
+    if (tries < 100) setTimeout(() => this.#renderWhenReady(tries + 1), 50);
   }
 
   #updateLoading() {
     const el = this.element?.querySelector(".cc-loading");
     if (!el || !this.loading) return;
-    el.querySelector(".cc-loading-text").textContent = this.loading.text ?? "";
-    el.querySelector(".cc-bar > div").style.width = `${Math.round((this.loading.f ?? 0) * 100)}%`;
+    const t = el.querySelector(".cc-loading-text");
+    if (t) t.textContent = this.loading.text ?? "";
+    const bar = el.querySelector(".cc-bar > div");
+    if (bar) bar.style.width = `${Math.round((this.loading.f ?? 0) * 100)}%`;
   }
 
   /* -------------------------------------------- */
@@ -285,7 +293,7 @@ export class CharacterCreator extends ApplicationV2 {
         <div class="cc-scroll">${body}</div>
         <footer class="cc-nav">
           <button type="button" class="cc-btn" data-action="prev" ${idx === 0 ? "disabled" : ""}><i class="fa-solid fa-arrow-left"></i> Zurück</button>
-          <div class="cc-nav-msg">${missing.length ? `<i class="fa-solid fa-circle-info"></i> ${esc(missing[0].text)}${missing.length > 1 ? ` <span class="cc-muted">(+${missing.length - 1} weitere)</span>` : ""}` : ""}</div>
+          <div class="cc-nav-msg">${this.#navMsg(d)}</div>
           ${isLast
             ? (this.mode === "levelup"
               ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-arrow-up-right-dots"></i> Aufstieg abschließen</button>`
@@ -337,7 +345,11 @@ export class CharacterCreator extends ApplicationV2 {
     this.#applySearch();
     // Eingaben
     root.querySelectorAll("[data-change]").forEach((el) => el.addEventListener("change", (ev) => this.#onChange(ev, el)));
-    root.querySelectorAll("input[data-input]").forEach((el) => el.addEventListener("input", (ev) => this.#onInput(ev, el)));
+    root.querySelectorAll("input[data-input]").forEach((el) => {
+      el.addEventListener("input", (ev) => this.#onInput(ev, el));
+      // Prüfungen und Seitenleiste nach kurzer Tipp-Pause aktualisieren (ohne das Fenster neu aufzubauen)
+      el.addEventListener("input", () => { clearTimeout(this._liveT); this._liveT = setTimeout(() => this.#liveUpdate(), 300); });
+    });
     // Verweise ({@feat …}) als Popup
     root.querySelectorAll(".cc-ref").forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); this.#showRef(a, ev); }));
   }
@@ -627,7 +639,7 @@ export class CharacterCreator extends ApplicationV2 {
       const on = selected.includes(o.uid);
       const lvReq = (o.raw.prerequisite ?? []).map((p) => p.level?.level ?? (typeof p.level === "number" ? p.level : 0)).filter(Boolean);
       const tooLow = lvReq.length && Math.min(...lvReq) > L;
-      const pre = (o.raw.prerequisite ?? []).flatMap((p) => [p.level ? `Stufe ${p.level.level ?? p.level}` : null, ...(p.spell ?? []).map((s) => `Zauber ${String(s).split("#")[0].split("|")[0]}`), ...(p.pact ? [`Pakt ${p.pact}`] : []), ...(p.patron ? [`Schutzpatron ${p.patron}`] : [])]).filter(Boolean);
+      const pre = (o.raw.prerequisite ?? []).flatMap((p) => [p.level ? `Stufe ${p.level.level ?? p.level}` : null, ...(p.spell ?? []).map((s) => `Zauber ${String(s).split("#")[0].split("|")[0]}`), ...(p.pact ? [`Pakt ${p.pact}`] : []), ...(p.patron ? [`Schutzpatron ${p.patron}`] : []), ...(p.item ?? []).map((x) => `Gegenstand: ${x}`), ...(p.feature ?? []).map((x) => `Merkmal: ${x}`)]).filter(Boolean);
       const dis = (!on && selected.length >= ch.count && ch.count > 1) || tooLow;
       const open = this.more.has(`${ch.id}|${o.uid}`);
       return `<div class="cc-pick ${on ? "on" : ""}" data-search="${esc(lc(o.name))}">
@@ -1130,18 +1142,8 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   /** Alle Einträge der gewählten Startausrüstung. */
-  #chosenEquipment(scope, rules) {
-    const eq = rules?.equipment;
-    const st = this.cstate.equip[scope];
-    if (!eq || st.mode !== "equip") return [];
-    const out = [];
-    eq.rows.forEach((row, ri) => {
-      out.push(...row.fixed.map((it, ii) => ({ ...it, _key: `${ri}:_:${ii}` })));
-      const L = st.rows[ri];
-      if (L && row.options[L]) out.push(...row.options[L].map((it, ii) => ({ ...it, _key: `${ri}:${L}:${ii}` })));
-    });
-    return out.map((it) => (it.kind === "equipmentType" ? { ...it, picks: Array.from({ length: it.qty }, (_, q) => st.picks[`${it._key}:${q}`]).filter(Boolean) } : it));
-  }
+  #chosenEquipment(scope, rules) { return chosenEquipment(this.cstate, scope, rules); }
+
 
   #shopItem(uid) {
     return (this.shop5et ?? []).find((i) => i.uid === uid) ?? (this.shopPackItems ?? []).find((i) => i.uid === uid) ?? null;
@@ -1315,6 +1317,32 @@ export class CharacterCreator extends ApplicationV2 {
   /*  Eingaben                                    */
   /* -------------------------------------------- */
 
+  async #liveUpdate() {
+    if (!this.catalog || !this.element) return;
+    const ctx = await this._prepareContext();
+    const d = ctx.d;
+    if (!d) return;
+    const msg = this.element.querySelector(".cc-nav-msg");
+    if (msg) msg.innerHTML = this.#navMsg(d);
+    const sheet = this.element.querySelector(".cc-sheet");
+    if (sheet) sheet.innerHTML = this.#renderMiniSheet(d);
+  }
+
+  #navMsg(d) {
+    const missing = d.problems.filter((p) => p.step === this.step && p.severity === "error");
+    return missing.length ? `<i class="fa-solid fa-circle-info"></i> ${esc(missing[0].text)}${missing.length > 1 ? ` <span class="cc-muted">(+${missing.length - 1} weitere)</span>` : ""}` : "";
+  }
+
+  /** Werte aus Textfeldern übernehmen (falls noch kein input-Ereignis kam). */
+  #syncInputs() {
+    const root = this.element;
+    if (!root) return;
+    const n = root.querySelector('input[data-input="name"]');
+    if (n) this.cstate.name = n.value;
+    const img = root.querySelector('input[data-input="img"]');
+    if (img) this.cstate.img = img.value.trim();
+  }
+
   #onInput(ev, el) {
     const k = el.dataset.input;
     if (k === "name") { this.cstate.name = el.value; this.element.querySelector(".cc-ms-name").textContent = el.value || "Namenloser Held"; this.#save(); }
@@ -1370,8 +1398,11 @@ export class CharacterCreator extends ApplicationV2 {
   static async #onNext(ev, target) {
     const steps = this.visibleSteps;
     const i = steps.findIndex((s) => s.id === this.step);
-    if (target.dataset.blocked) {
-      const missing = this.d.problems.filter((p) => p.step === this.step && p.severity === "error");
+    // Eingaben übernehmen und frisch prüfen (der Knopf kennt nur den Stand des letzten Zeichnens)
+    this.#syncInputs();
+    const ctx = await this._prepareContext();
+    const missing = (ctx.d?.problems ?? []).filter((p) => p.step === this.step && p.severity === "error");
+    if (missing.length) {
       const ok = await foundry.applications.api.DialogV2.confirm({
         window: { title: "Noch nicht alles ausgewählt" },
         content: `<p>In diesem Schritt fehlt noch etwas:</p><ul>${missing.map((p) => `<li>${esc(p.text)}</li>`).join("")}</ul><p>Trotzdem weitergehen? Du kannst später zurückkommen.</p>`,
@@ -1614,7 +1645,8 @@ export class CharacterCreator extends ApplicationV2 {
 
   static async #onCreate() {
     if (this.mode === "levelup") return this.#finishLevelUp();
-    const d = this.d;
+    this.#syncInputs();
+    const d = (await this._prepareContext()).d ?? this.d;
     const errors = d.problems.filter((p) => p.severity === "error");
     if (!this.cstate.name.trim()) { ui.notifications.warn("Bitte gib deinem Charakter zuerst einen Namen."); this.#go("name"); return this.render(); }
     if (!this.cstate.cls.uid) { ui.notifications.warn("Bitte wähle zuerst eine Klasse."); this.#go("class"); return this.render(); }
