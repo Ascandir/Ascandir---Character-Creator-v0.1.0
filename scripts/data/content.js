@@ -410,6 +410,7 @@ export class Catalog {
       preparedFormula: raw.preparedSpells ?? null,
       spellbook: raw.spellsKnownProgressionFixed ?? null,
       spellbookAllowLower: !!raw.spellsKnownProgressionFixedAllowLowerLevel,
+      change: raw.preparedSpellsChange ?? null,
       table: raw.classTableGroups ?? null
     };
   }

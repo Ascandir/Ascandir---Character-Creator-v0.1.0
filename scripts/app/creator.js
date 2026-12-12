@@ -13,6 +13,7 @@ import {
 import { newState, clearChoices, baseScores, pointBuySpent, ensureRules, derive, spellBlocks, spellProblems, valueLabel } from "../state.js";
 import { chips, choiceHead, abilityChoice, sourceFilterBar, entityCard, sourceBadge, spellMeta, featCategoryLabel, abilityGrid } from "./widgets.js";
 import { buildCharacter, applyLevelUp } from "../build.js";
+import { applyTheme } from "../settings.js";
 import { readActor, deriveLevelUp, mcRequirementProblem } from "../levelup.js";
 
 const { ApplicationV2 } = foundry.applications.api;
@@ -51,7 +52,7 @@ export class CharacterCreator extends ApplicationV2 {
       app = new CharacterCreator({ id: `ascandir-levelup-${actor.id}`, window: { title: `Stufenaufstieg: ${actor.name}`, icon: "fa-solid fa-arrow-up-right-dots" } }, { mode: "levelup", actor });
       this.#levelUps.set(actor.id, app);
     }
-    app.render({ force: true });
+    app.render({ force: true }).catch((e) => reportError(e));
     app.bringToFront?.();
     return app;
   }
@@ -60,7 +61,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   static open() {
     this.#instance ??= new CharacterCreator();
-    this.#instance.render({ force: true });
+    this.#instance.render({ force: true }).catch((e) => reportError(e));
     this.#instance.bringToFront?.();
     return this.#instance;
   }
@@ -103,7 +104,9 @@ export class CharacterCreator extends ApplicationV2 {
       spellTab: CharacterCreator.#onSpellTab,
       showMore: CharacterCreator.#onShowMore,
       luPick: CharacterCreator.#onLuPick,
-      luHp: CharacterCreator.#onLuHp
+      luHp: CharacterCreator.#onLuHp,
+      theme: CharacterCreator.#onTheme,
+      swap: CharacterCreator.#onSwap
     }
   };
 
@@ -114,7 +117,7 @@ export class CharacterCreator extends ApplicationV2 {
     this.actor = actor;
     this.lu = null;
     const draft = mode === "create" ? game.user.getFlag(ID, "draft") : null;
-    this.state = draft?.version === 1 ? foundry.utils.mergeObject(newState(this.#stateSettings()), draft.state, { inplace: false }) : newState(this.#stateSettings());
+    this.cstate = draft?.version === 1 ? foundry.utils.mergeObject(newState(this.#stateSettings()), draft.state, { inplace: false }) : newState(this.#stateSettings());
     this.step = mode === "levelup" ? "lu-class" : (draft?.step ?? "name");
     this.openCard = {};
     this.search = "";
@@ -174,20 +177,25 @@ export class CharacterCreator extends ApplicationV2 {
   /*  Rendern                                     */
   /* -------------------------------------------- */
 
-  async _prepareContext() {
+  async _prepareContext(options) {
+    try { return await this.#prepareContextInner(options); }
+    catch (e) { console.error(`${ID} |`, e); return { fatal: e }; }
+  }
+
+  async #prepareContextInner() {
     if (!this.catalog && !this.loading) { this.loading = { text: "Starte …", f: 0 }; this.#load(); }
     if (!this.catalog) return { loading: this.loading };
     if (this.mode === "levelup") return this.#prepareLevelUp();
-    await ensureRules(this.state, this.catalog);
+    await ensureRules(this.cstate, this.catalog);
     // Regeln für aufgeklappte Karten nachladen
     for (const uid of Object.values(this.openCard)) { const e = this.catalog.get(uid); if (e) await this.catalog.rules(e); }
     const clsOpen = this.catalog.get(this.openCard.class);
     if (clsOpen?.origin === "5et" && !this.fluffCache.has(clsOpen.uid)) this.fluffCache.set(clsOpen.uid, await this.ft.classFluff(clsOpen.raw));
     const scOpen = this.catalog.get(this.openCard.subclass);
     if (scOpen) await this.catalog.rules(scOpen);
-    const d = derive(this.state, this.catalog, this.settings);
-    d.blocks = spellBlocks(this.state, this.catalog, d);
-    d.problems.push(...spellProblems(this.state, d));
+    const d = derive(this.cstate, this.catalog, this.settings);
+    d.blocks = spellBlocks(this.cstate, this.catalog, d);
+    d.problems.push(...spellProblems(this.cstate, d));
     d.money = this.#money(d);
     this.d = d;
     return { d };
@@ -195,20 +203,20 @@ export class CharacterCreator extends ApplicationV2 {
 
   async #prepareLevelUp() {
     if (!this.lu) this.lu = await readActor(this.actor, this.catalog);
-    await ensureRules(this.state, this.catalog);
+    await ensureRules(this.cstate, this.catalog);
     for (const uid of Object.values(this.openCard)) { const e = this.catalog.get(uid); if (e) await this.catalog.rules(e); }
     const clsOpen = this.catalog.get(this.openCard["lu-class"]);
     if (clsOpen?.origin === "5et" && !this.fluffCache.has(clsOpen.uid)) this.fluffCache.set(clsOpen.uid, await this.ft.classFluff(clsOpen.raw));
     const d = deriveLevelUp(this);
-    d.blocks = spellBlocks(this.state, this.catalog, d);
-    d.problems.push(...spellProblems(this.state, d));
+    d.blocks = spellBlocks(this.cstate, this.catalog, d);
+    d.problems.push(...spellProblems(this.cstate, d));
     this.d = d;
     return { d };
   }
 
   get visibleSteps() {
     const d = this.d;
-    if (this.mode === "levelup") return LU_STEPS.filter((s) => s.id !== "spells" || !d || d.blocks?.length > 0);
+    if (this.mode === "levelup") return LU_STEPS.filter((s) => s.id !== "spells" || !d || d.blocks?.length > 0 || !!d.swap);
     return STEPS.filter((s) => {
       if (s.id === "feats") return this.cfg.bonusFeat;
       if (s.id === "spells") return !d || d.blocks?.length > 0;
@@ -216,7 +224,20 @@ export class CharacterCreator extends ApplicationV2 {
     });
   }
 
-  async _renderHTML(ctx) {
+  async _renderHTML(ctx, options) {
+    if (!ctx.fatal) {
+      try { return await this.#renderHTMLInner(ctx, options); }
+      catch (e) { console.error(`${ID} |`, e); ctx = { fatal: e }; }
+    }
+    const el = document.createElement("div");
+    el.className = "cc-root";
+    el.innerHTML = `<div class="cc-loading"><i class="fa-solid fa-triangle-exclamation"></i><h2>Da ist etwas schiefgelaufen</h2>
+      <p>Bitte schick diesen Text an Claude:</p><pre class="cc-error">${esc(`${ctx.fatal?.name ?? "Error"}: ${ctx.fatal?.message ?? ctx.fatal}\n${String(ctx.fatal?.stack ?? "").split("\n").slice(1, 6).join("\n")}`)}</pre>
+      <p class="cc-muted">Modulversion ${esc(game.modules.get(ID)?.version ?? "?")} · Foundry ${esc(game.version ?? "?")} · dnd5e ${esc(game.system?.version ?? "?")}</p></div>`;
+    return el;
+  }
+
+  async #renderHTMLInner(ctx) {
     const el = document.createElement("div");
     el.className = "cc-root";
     if (ctx.loading) {
@@ -239,7 +260,7 @@ export class CharacterCreator extends ApplicationV2 {
 
     const rail = steps.map((s, i) => {
       const errs = stepErrors(s.id), warns = stepWarns(s.id);
-      const visited = this.state.visited[s.id];
+      const visited = this.cstate.visited[s.id];
       const status = s.id === this.step ? "current" : !visited ? "todo" : errs ? "error" : warns ? "warn" : "done";
       return `<li class="cc-step ${status}" data-action="goto" data-step="${s.id}">
         <span class="cc-step-num">${status === "done" ? '<i class="fa-solid fa-check"></i>' : status === "error" ? "!" : i + 1}</span>
@@ -254,7 +275,10 @@ export class CharacterCreator extends ApplicationV2 {
       <aside class="cc-rail">
         <div class="cc-rail-head"><i class="fa-solid fa-hat-wizard"></i><div><div class="cc-rail-title">${this.mode === "levelup" ? "Stufenaufstieg" : "Charakter-Erschaffung"}</div><div class="cc-rail-sub">Schritt ${idx + 1} von ${steps.length}</div></div></div>
         <ol class="cc-steps">${rail}</ol>
-        ${this.mode === "levelup" ? "" : `<button type="button" class="cc-btn ghost small cc-restart" data-action="restart"><i class="fa-solid fa-arrow-rotate-left"></i> Neu beginnen</button>`}
+        <div class="cc-rail-foot">
+          ${this.mode === "levelup" ? "" : `<button type="button" class="cc-btn ghost small cc-restart" data-action="restart"><i class="fa-solid fa-arrow-rotate-left"></i> Neu beginnen</button>`}
+          ${this.#themeButton()}
+        </div>
       </aside>
       <section class="cc-main">
         <header class="cc-main-head"><h1><i class="fa-solid ${ALL_STEPS.find((s) => s.id === this.step)?.icon}"></i> ${esc(ALL_STEPS.find((s) => s.id === this.step)?.label)}</h1></header>
@@ -285,9 +309,27 @@ export class CharacterCreator extends ApplicationV2 {
     if (focused != null) { const s = content.querySelector("[data-search]"); if (s) { s.focus(); s.setSelectionRange(focused, focused); } }
   }
 
+  #themeButton() {
+    const t = game.settings.get(ID, "theme") ?? "auto";
+    const [icon, label] = { auto: ["fa-circle-half-stroke", "Design: automatisch"], light: ["fa-sun", "Design: hell"], dark: ["fa-moon", "Design: dunkel"] }[t] ?? ["fa-circle-half-stroke", "Design: automatisch"];
+    return `<button type="button" class="cc-btn ghost small cc-theme-toggle" data-action="theme" title="Zwischen automatisch, hell und dunkel wechseln"><i class="fa-solid ${icon}"></i> ${label}</button>`;
+  }
+
+  static async #onTheme() {
+    const order = ["auto", "light", "dark"];
+    const cur = game.settings.get(ID, "theme") ?? "auto";
+    await game.settings.set(ID, "theme", order[(order.indexOf(cur) + 1) % order.length]);
+    await this.render();
+  }
+
   _onRender(context, options) {
     super._onRender?.(context, options);
+    try { this.#onRenderInner(); } catch (e) { reportError(e); }
+  }
+
+  #onRenderInner() {
     const root = this.element;
+    applyTheme(root);
     // Suche ohne Neuaufbau
     root.querySelectorAll("[data-search]").forEach((inp) => {
       inp.addEventListener("input", () => { this.search = inp.value; this.#applySearch(); });
@@ -311,7 +353,7 @@ export class CharacterCreator extends ApplicationV2 {
   #save() {
     if (this.mode !== "create") return;
     clearTimeout(this._saveT);
-    this._saveT = setTimeout(() => game.user.setFlag(ID, "draft", { version: 1, step: this.step, state: this.state }).catch(() => {}), 600);
+    this._saveT = setTimeout(() => game.user.setFlag(ID, "draft", { version: 1, step: this.step, state: this.cstate }).catch(() => {}), 600);
   }
 
   async #rerender() { this.#save(); await this.render(); }
@@ -322,7 +364,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   #renderMiniSheet(d) {
     if (this.mode === "levelup") return this.#renderLuSheet(d);
-    const s = this.state;
+    const s = this.cstate;
     const c = this.catalog;
     const race = c.get(s.race.uid), sub = c.get(s.race.sub), bg = c.get(s.background.uid), cls = c.get(s.cls.uid), sc = c.get(s.cls.sub);
     const img = s.img || race?.img || "icons/svg/mystery-man.svg";
@@ -369,7 +411,7 @@ export class CharacterCreator extends ApplicationV2 {
   /* ---------------- Name ---------------- */
 
   #stepName() {
-    const s = this.state;
+    const s = this.cstate;
     const canBrowse = game.user.can("FILES_BROWSE");
     return `<div class="cc-intro">
         <div class="cc-intro-icon"><i class="fa-solid fa-dragon"></i></div>
@@ -396,17 +438,17 @@ export class CharacterCreator extends ApplicationV2 {
   /* ---------------- Attribute ---------------- */
 
   #stepStats(d) {
-    const s = this.state.stats;
+    const s = this.cstate.stats;
     const m = this.cfg.methods;
     const methods = [["pointbuy", "Punkte kaufen", "fa-coins", "Du verteilst Punkte – fair und ausgeglichen."], ["array", "Standardwerte", "fa-list-ol", "Feste Werte 15, 14, 13, 12, 10, 8 verteilen."], ["roll", "Würfeln", "fa-dice", "Zufällig und spannend – der Chat sieht mit."], ["manual", "Manuell", "fa-pen", "Werte frei eintragen (z. B. nach Absprache)."]].filter(([k]) => m[k]);
     const levels = Array.from({ length: Math.max(1, this.cfg.maxLevel) }, (_, i) => i + 1);
     let html = `<div class="cc-panel cc-level">
       <label class="cc-field inline"><span><i class="fa-solid fa-stairs"></i> Startstufe</span>
-        <select data-change="level">${levels.map((l) => `<option value="${l}" ${l === this.state.startLevel ? "selected" : ""}>Stufe ${l}</option>`).join("")}</select></label>
+        <select data-change="level">${levels.map((l) => `<option value="${l}" ${l === this.cstate.startLevel ? "selected" : ""}>Stufe ${l}</option>`).join("")}</select></label>
       <span class="cc-hint">Frag deinen Spielleiter, auf welcher Stufe ihr startet. Meist ist es Stufe 1.</span></div>`;
     html += `<div class="cc-methods">${methods.map(([k, l, i, h]) => `<button type="button" class="cc-method ${s.method === k ? "on" : ""}" data-action="statMethod" data-method="${k}"><i class="fa-solid ${i}"></i><strong>${l}</strong><span>${h}</span></button>`).join("")}</div>`;
 
-    const base = baseScores(this.state);
+    const base = baseScores(this.cstate);
     let editor = "";
     if (s.method === "pointbuy") {
       const spent = pointBuySpent(s.base), budget = this.cfg.pointBuy;
@@ -471,10 +513,10 @@ export class CharacterCreator extends ApplicationV2 {
 
   /** Eine Wahl rendern. */
   #renderChoice(ch, d, c) {
-    const selected = Array.isArray(this.state.choices[ch.id]) ? this.state.choices[ch.id] : [];
+    const selected = Array.isArray(this.cstate.choices[ch.id]) ? this.cstate.choices[ch.id] : [];
     const taken = d.takenBefore[ch.id]?.[ch.type];
     switch (ch.type) {
-      case "ability": return abilityChoice(ch, this.state.choices[ch.id]);
+      case "ability": return abilityChoice(ch, this.cstate.choices[ch.id]);
       case "skill": case "tool": case "language": case "weapon": case "resist": case "size": case "lineage": case "spellblock": {
         const fixed = (ch.fixedExtra ?? []).map((k) => `<span class="cc-pill">${esc(valueLabel(ch.type, k))}</span>`).join("");
         return `<div class="cc-choice">${choiceHead(ch.label, selected.length, ch.count)}${fixed ? `<div class="cc-fixed">Immer: ${fixed}</div>` : ""}${chips(ch, { selected, taken })}</div>`;
@@ -533,7 +575,7 @@ export class CharacterCreator extends ApplicationV2 {
   /** Talent-Auswahl mit Infos. */
   #featPicker(ch, d, { selected, noAsiHint = false, maxLevelReq = null, searchBox = true }) {
     const cats = ch.categories;
-    const L = this.state.startLevel;
+    const L = this.cstate.startLevel;
     let feats = this.catalog.list("feat").filter((f) => {
       const cat = f.origin === "pack" ? f.featCategoryCode : f.category;
       if (cats && !cats.includes(cat)) return false;
@@ -578,7 +620,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   #optFeaturePicker(ch, d, { selected }) {
-    const L = this.state.startLevel;
+    const L = this.cstate.startLevel;
     const list = dedupeByName(this.#filtered(this.catalog.list("optfeature").filter((o) => o.featureType.some((t) => ch.featureTypes.includes(t)))))
       .sort((a, b) => a.name.localeCompare(b.name) || (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0));
     const rows = list.map((o) => {
@@ -631,7 +673,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   #asiPicker(ch, d) {
-    const v = this.state.choices[ch.id] ?? { mode: "asi", picks: {} };
+    const v = this.cstate.choices[ch.id] ?? { mode: "asi", picks: {} };
     const used = Object.values(v.picks ?? {}).reduce((a, b) => a + Number(b || 0), 0);
     let html = `<div class="cc-choice cc-asi-block">${choiceHead(ch.label, v.mode === "feat" ? (v.feat ? 1 : 0) : used, v.mode === "feat" ? 1 : 2)}
       <div class="cc-seg"><button type="button" class="${v.mode !== "feat" ? "on" : ""}" data-action="asiMode" data-choice="${esc(ch.id)}" data-mode="asi">Attribute erhöhen</button>
@@ -663,7 +705,7 @@ export class CharacterCreator extends ApplicationV2 {
     const list = this.#filtered(this.catalog.list("race")).sort((a, b) => a.name.localeCompare(b.name) || (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0));
     const cards = list.map((r) => {
       const open = this.openCard.race === r.uid;
-      const selected = this.state.race.uid === r.uid;
+      const selected = this.cstate.race.uid === r.uid;
       return entityCard(r, { open, selected, meta: esc(r.summary ?? ""), body: open ? this.#raceBody(r, d, selected) : "" });
     }).join("");
     return `${sourceFilterBar(this, this.catalog.list("race"))}
@@ -695,14 +737,14 @@ export class CharacterCreator extends ApplicationV2 {
     if (selected) {
       if (r.subraces?.length) {
         const subs = this.#filtered(r.subraces);
-        html += `<div class="cc-choice">${choiceHead("Unterart", this.state.race.sub ? 1 : 0, 1, "Viele Rassen haben verschiedene Unterarten mit eigenen Merkmalen.")}
+        html += `<div class="cc-choice">${choiceHead("Unterart", this.cstate.race.sub ? 1 : 0, 1, "Viele Rassen haben verschiedene Unterarten mit eigenen Merkmalen.")}
           <div class="cc-subcards">${subs.map((s) => {
-            const on = this.state.race.sub === s.uid;
+            const on = this.cstate.race.sub === s.uid;
             const sr = s.raw;
             return `<button type="button" class="cc-subcard ${on ? "on" : ""}" data-action="select" data-kind="subrace" data-uid="${esc(s.uid)}">
               <strong>${esc(s.displayName)} ${sourceBadge(s)}</strong><span>${esc(excerpt(sr.entries ?? [], 110) || "Standard-Variante")}</span></button>`;
           }).join("")}</div></div>`;
-        const sub = this.catalog.get(this.state.race.sub);
+        const sub = this.catalog.get(this.cstate.race.sub);
         if (sub) {
           const sr = this.catalog.rulesSync(sub);
           if (sr?.traits?.length) html += `<div class="cc-traits sub">${sr.traits.map((t) => `<details class="cc-trait" open><summary>${esc(t.name)}</summary>${t.html}</details>`).join("")}</div>`;
@@ -727,7 +769,7 @@ export class CharacterCreator extends ApplicationV2 {
     const list = this.#filtered(this.catalog.list("background")).sort((a, b) => a.name.localeCompare(b.name) || (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0));
     const cards = list.map((b) => {
       const open = this.openCard.background === b.uid;
-      const selected = this.state.background.uid === b.uid;
+      const selected = this.cstate.background.uid === b.uid;
       return entityCard(b, { open, selected, meta: esc(b.summary ?? ""), body: open ? this.#bgBody(b, d, selected) : "" });
     }).join("");
     return `${sourceFilterBar(this, this.catalog.list("background"))}
@@ -776,7 +818,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   #equipmentBlock(scope, rules, d) {
     const eq = rules.equipment ?? { rows: [] };
-    const st = this.state.equip[scope];
+    const st = this.cstate.equip[scope];
     const hasGold = !!(eq.gold || eq.wealthCp);
     if (!eq.rows?.length && !hasGold) return "";
     const label = scope === "cls" ? "Startausrüstung der Klasse" : "Startausrüstung des Hintergrunds";
@@ -817,10 +859,10 @@ export class CharacterCreator extends ApplicationV2 {
       if (it.kind === "equipmentType") {
         const key = `${ri}:${letter}:${ii}`;
         const opts = this.#equipTypeOptions(it.type);
-        const cur = this.state.equip[scope].picks[key];
+        const cur = this.cstate.equip[scope].picks[key];
         const sel = Array.from({ length: it.qty }, (_, q) => {
           const k = `${key}:${q}`;
-          const cv = this.state.equip[scope].picks[k] ?? (q === 0 ? cur : null);
+          const cv = this.cstate.equip[scope].picks[k] ?? (q === 0 ? cur : null);
           return `<select data-change="equipPick" data-scope="${scope}" data-key="${k}" ${active ? "" : "disabled"}>
             <option value="">– ${esc(EQUIPMENT_TYPE_LABEL[it.type] ?? it.type)} wählen –</option>
             ${opts.map((o) => `<option value="${esc(o.uid)}" ${cv === o.uid ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>`;
@@ -874,20 +916,20 @@ export class CharacterCreator extends ApplicationV2 {
     const list = this.#filtered(this.catalog.list("class")).sort((a, b) => a.name.localeCompare(b.name) || (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0));
     const cards = list.map((c) => {
       const open = this.openCard.class === c.uid;
-      const selected = this.state.cls.uid === c.uid;
+      const selected = this.cstate.cls.uid === c.uid;
       const r = this.catalog.rulesSync(c);
       const meta = c.origin === "5et" ? `Trefferwürfel W${c.raw.hd?.faces ?? "?"} · Rettungswürfe ${(c.raw.proficiency ?? []).map((a) => ABILITY_SHORT[a]).join(", ")}${c.raw.primaryAbility ? ` · Hauptattribut ${c.raw.primaryAbility.map((o) => Object.keys(o).map((a) => ABILITY_SHORT[a]).join("+")).join(" oder ")}` : ""}` : (r ? `Trefferwürfel W${r.hd}` : "");
       return entityCard(c, { open, selected, meta: esc(meta), thumb: false, body: open ? this.#classBody(c, d, selected) : "" });
     }).join("");
     return `${sourceFilterBar(this, this.catalog.list("class"))}
-      <p class="cc-lead">Deine Klasse bestimmt, wie du kämpfst und welche Fähigkeiten du hast. Aktuelle Startstufe: <strong>${this.state.startLevel}</strong>.</p>
+      <p class="cc-lead">Deine Klasse bestimmt, wie du kämpfst und welche Fähigkeiten du hast. Aktuelle Startstufe: <strong>${this.cstate.startLevel}</strong>.</p>
       <div class="cc-cards cc-searchable">${cards}</div>`;
   }
 
   #classBody(c, d, selected) {
     const rules = this.catalog.rulesSync(c);
     if (!rules) return `<p class="cc-muted">Lade …</p>`;
-    const L = this.state.startLevel;
+    const L = this.cstate.startLevel;
     const fluff = this.fluffCache.get(c.uid);
     const img = fluff?.images?.[0] ? this.ft.img(fluff.images[0].href) : null;
     const moreKey = `fluff|${c.uid}`;
@@ -934,14 +976,14 @@ export class CharacterCreator extends ApplicationV2 {
 
   #subclassPicker(c, rules, d) {
     const subs = this.#filtered(this.catalog.subclassesFor(c));
-    const chosen = this.state.cls.sub;
+    const chosen = this.cstate.cls.sub;
     const cards = subs.map((s) => {
       const open = this.openCard.subclass === s.uid;
       const on = chosen === s.uid;
       let body = "";
       if (open) {
         const sr = this.catalog.rulesSync(s);
-        const L = this.state.startLevel;
+        const L = this.cstate.startLevel;
         body = sr ? `<div class="cc-traits">${(sr.features ?? []).map((f) => `<details class="cc-trait" ${f.level <= L ? "open" : ""}><summary><span class="cc-lv">${f.level}</span> ${esc(f.name)}${f.level > L ? ' <span class="cc-muted">(später)</span>' : ""}</summary>${f.entries?.length ? this.catalog.html(f.entries) : (f.html ?? "")}</details>`).join("")}</div>` : "Lade …";
         body += on ? "" : `<div class="cc-select-bar"><button type="button" class="cc-btn primary" data-action="select" data-kind="subclass" data-uid="${esc(s.uid)}"><i class="fa-solid fa-check"></i> Wählen</button></div>`;
       }
@@ -961,7 +1003,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   #stepFeats(d) {
     const ch = { id: "bonus:pick", type: "feat", label: "Bonustalent", count: 1, categories: null };
-    const sel = this.state.bonusFeat.uid ? [this.state.bonusFeat.uid] : [];
+    const sel = this.cstate.bonusFeat.uid ? [this.cstate.bonusFeat.uid] : [];
     return `<p class="cc-lead">Dein Spielleiter schenkt dir auf Stufe 1 ein zusätzliches Talent. Erlaubt sind Herkunftstalente und Talente bis Stufe 4.</p>
       ${sourceFilterBar(this, this.catalog.list("feat"))}
       ${this.#featPicker(ch, d, { selected: sel, noAsiHint: true, maxLevelReq: 4, searchBox: false })}
@@ -971,6 +1013,11 @@ export class CharacterCreator extends ApplicationV2 {
   /* ---------------- Zauber ---------------- */
 
   #stepSpells(d) {
+    if (this.mode === "levelup") {
+      const parts = d.blocks.map((b) => (b.kind === "class" ? this.#classSpellBlock(b, d) : this.#extraSpellBlock(b, d)));
+      if (d.swap) parts.push(this.#swapBlock(d));
+      return parts.join("") || `<p class="cc-muted">Auf dieser Stufe gibt es keine neuen Zauber.</p>`;
+    }
     if (!d.blocks.length) return `<p class="cc-muted">Dein Charakter wirkt (noch) keine Zauber. Du kannst diesen Schritt überspringen.</p>`;
     return d.blocks.map((b) => (b.kind === "class" ? this.#classSpellBlock(b, d) : this.#extraSpellBlock(b, d))).join("");
   }
@@ -993,10 +1040,13 @@ export class CharacterCreator extends ApplicationV2 {
 
   #classSpellBlock(b, d) {
     const cs = b.casting;
-    const st = this.state.spells.cls ?? { cantrips: [], spells: [], prepared: [] };
-    const clsEnt = this.catalog.get(this.state.cls.uid);
+    const st = this.cstate.spells.cls ?? { cantrips: [], spells: [], prepared: [] };
+    const clsEnt = this.catalog.get(this.cstate.cls.uid);
     let list = this.#filtered(this.catalog.classSpellList(clsEnt, d.clsRules, { maxLevel: cs.maxLevel, expanded: b.expanded }));
-    if (this.mode === "levelup") list = list.filter((sp) => !this.lu.spellNames.has(lc(sp.name)));
+    if (this.mode === "levelup") {
+      const swapIn = [this.cstate.spells.swap?.spellIn, this.cstate.spells.swap?.cantripIn].filter(Boolean);
+      list = list.filter((sp) => !this.lu.spellNames.has(lc(sp.name)) && !swapIn.includes(sp.uid));
+    }
     const always = b.always.map((f) => this.catalog.spellByRef(f.uid)).filter(Boolean);
     const cantrips = list.filter((s) => s.level === 0).sort((a, b2) => a.name.localeCompare(b2.name));
     const leveled = list.filter((s) => s.level > 0).sort((a, b2) => a.level - b2.level || a.name.localeCompare(b2.name));
@@ -1043,12 +1093,12 @@ export class CharacterCreator extends ApplicationV2 {
     if (fixed.length) html += `<div class="cc-fixed">Erhältst du automatisch: ${fixed.map((s) => `<a class="cc-ref" data-ref-kind="spell" data-ref="${esc(`${s.name}|${s.source}`)}">${esc(s.name)}</a>`).join(", ")}</div>`;
     if (b.ability && typeof b.ability === "object" && b.ability.choose) {
       const ch = { id: `${b.id}:ability`, type: "ability-select", label: "Zauberattribut", count: 1, from: b.ability.choose };
-      const cur = this.state.choices[ch.id]?.[0];
+      const cur = this.cstate.choices[ch.id]?.[0];
       html += `<div class="cc-choice">${choiceHead("Zauberattribut für diese Zauber", cur ? 1 : 0, 1)}<div class="cc-chips">${b.ability.choose.map((a) => `<button type="button" class="cc-chip ${cur === a ? "on" : ""}" data-action="pick" data-choice="${esc(ch.id)}" data-value="${a}" data-max="1"><i class="${cur === a ? "fa-solid fa-circle-check" : "fa-regular fa-circle"}"></i> ${ABILITY_LABEL[a]}</button>`).join("")}</div></div>`;
     }
     b.choices.forEach((c, ci) => {
       const key = `${b.id}:${ci}`;
-      const sel = this.state.spells[key] ?? [];
+      const sel = this.cstate.spells[key] ?? [];
       const list = dedupeByName(this.#filtered(this.catalog.list("spell").filter((s) => this.catalog.spellMatches(s, c.filter)))).sort((a, b2) => a.level - b2.level || a.name.localeCompare(b2.name));
       const full = sel.length >= c.count;
       const what = c.filter.levels?.length === 1 ? (c.filter.levels[0] === 0 ? "Zaubertrick" : `Zauber des Grades ${c.filter.levels[0]}`) : "Zauber";
@@ -1064,7 +1114,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   #money(d) {
     let cp = 0;
-    const s = this.state;
+    const s = this.cstate;
     for (const scope of ["cls", "bg"]) {
       const rules = scope === "cls" ? d.clsRules : this.catalog.rulesSync(this.catalog.get(s.background.uid));
       if (!rules) continue;
@@ -1082,7 +1132,7 @@ export class CharacterCreator extends ApplicationV2 {
   /** Alle Einträge der gewählten Startausrüstung. */
   #chosenEquipment(scope, rules) {
     const eq = rules?.equipment;
-    const st = this.state.equip[scope];
+    const st = this.cstate.equip[scope];
     if (!eq || st.mode !== "equip") return [];
     const out = [];
     eq.rows.forEach((row, ri) => {
@@ -1103,9 +1153,9 @@ export class CharacterCreator extends ApplicationV2 {
     const cur = this.shopCat;
     const shown = items.filter((i) => cur === "all" || i.category === cur).sort((a, b) => a.name.localeCompare(b.name));
     const money = d.money;
-    const cart = this.state.cart.map((c) => ({ ...c, item: this.#shopItem(c.uid) })).filter((c) => c.item);
+    const cart = this.cstate.cart.map((c) => ({ ...c, item: this.#shopItem(c.uid) })).filter((c) => c.item);
     const rows = shown.map((i) => {
-      const inCart = this.state.cart.find((c) => c.uid === i.uid)?.qty ?? 0;
+      const inCart = this.cstate.cart.find((c) => c.uid === i.uid)?.qty ?? 0;
       const tooExpensive = i.price > money.remaining;
       const open = this.more.has(`shop|${i.uid}`);
       return `<div class="cc-shoprow" data-search="${esc(lc(i.name))}">
@@ -1139,7 +1189,7 @@ export class CharacterCreator extends ApplicationV2 {
   /* ---------------- Zusammenfassung ---------------- */
 
   #stepSummary(d) {
-    const s = this.state, c = this.catalog;
+    const s = this.cstate, c = this.catalog;
     const race = c.get(s.race.uid), sub = c.get(s.race.sub), bg = c.get(s.background.uid), cls = c.get(s.cls.uid), sc = c.get(s.cls.sub);
     const list = (m, type) => [...m.keys()].map((k) => valueLabel(type, k)).sort().join(", ") || "–";
     const skills = [...d.grants.skill.keys()].map((k) => `${valueLabel("skill", k)}${d.grants.expertise.has(k) ? " (Expertise)" : ""} ${signed(mod(d.final[SKILL_BY_KEY[k]?.ability] || 10) + d.prof * (d.grants.expertise.has(k) ? 2 : 1))}`).sort().join(", ") || "–";
@@ -1147,7 +1197,7 @@ export class CharacterCreator extends ApplicationV2 {
     const feats = d.feats.map((f) => `<li class="${f.duplicate ? "cc-dup" : ""}">${f.duplicate ? '<i class="fa-solid fa-triangle-exclamation"></i> ' : ""}<strong>${esc(f.ent.name)}</strong>${f.option ? ` (${esc(titleCase(f.option))})` : ""} <span class="cc-muted">· ${origin(f.key)}</span></li>`).join("");
     const opts = [];
     for (const c of d.contribs) for (const ch of c.choices) {
-      const vals = Array.isArray(this.state.choices[ch.id]) ? this.state.choices[ch.id] : [];
+      const vals = Array.isArray(this.cstate.choices[ch.id]) ? this.cstate.choices[ch.id] : [];
       if (ch.type === "optfeature") vals.forEach((u) => opts.push(`<li><strong>${esc(this.catalog.get(u)?.name ?? u)}</strong> <span class="cc-muted">· ${esc(ch.label)}</span></li>`));
       if (ch.type === "option") vals.forEach((v) => opts.push(`<li><strong>${esc(ch.options.find((o) => `${o.kind}::${o.ref}` === v)?.name ?? v)}</strong> <span class="cc-muted">· ${esc(ch.label)}</span></li>`));
       if (ch.type === "itemChoice") vals.forEach((u) => opts.push(`<li><strong>${esc(fromUuidSync(u)?.name ?? u)}</strong> <span class="cc-muted">· ${esc(ch.label)}</span></li>`));
@@ -1191,13 +1241,13 @@ export class CharacterCreator extends ApplicationV2 {
   #summarySpells(d) {
     const names = (uids) => uids.map((u) => this.catalog.get(u)?.name).filter(Boolean).sort();
     const parts = [];
-    const st = this.state.spells.cls;
+    const st = this.cstate.spells.cls;
     if (st) {
       if (st.cantrips?.length) parts.push(`<div><span>Zaubertricks</span><strong>${esc(names(st.cantrips).join(", "))}</strong></div>`);
       if (st.spells?.length) parts.push(`<div><span>Zauber</span><strong>${esc(names(st.spells).join(", "))}</strong></div>`);
     }
     for (const b of d.blocks.filter((x) => x.kind === "extra")) {
-      const all = [...b.fixed.map((f) => this.catalog.spellByRef(f.uid)?.name), ...b.choices.flatMap((_, ci) => names(this.state.spells[`${b.id}:${ci}`] ?? []))].filter(Boolean);
+      const all = [...b.fixed.map((f) => this.catalog.spellByRef(f.uid)?.name), ...b.choices.flatMap((_, ci) => names(this.cstate.spells[`${b.id}:${ci}`] ?? []))].filter(Boolean);
       if (all.length) parts.push(`<div><span>${esc(b.label)}</span><strong>${esc(all.join(", "))}</strong></div>`);
     }
     return parts.length ? `<div class="cc-facts">${parts.join("")}</div>` : `<p class="cc-muted">Keine Zauber.</p>`;
@@ -1206,8 +1256,8 @@ export class CharacterCreator extends ApplicationV2 {
   #summaryEquipment(d) {
     const lines = [];
     for (const scope of ["bg", "cls"]) {
-      const rules = scope === "cls" ? d.clsRules : this.catalog.rulesSync(this.catalog.get(this.state.background.uid));
-      const st = this.state.equip[scope];
+      const rules = scope === "cls" ? d.clsRules : this.catalog.rulesSync(this.catalog.get(this.cstate.background.uid));
+      const st = this.cstate.equip[scope];
       if (!rules) continue;
       if (st.mode === "skip") { lines.push(`<li class="cc-muted">${scope === "cls" ? "Klasse" : "Hintergrund"}: übersprungen (Spielleiter vergibt Startwerte)</li>`); continue; }
       for (const it of this.#chosenEquipment(scope, rules)) {
@@ -1216,7 +1266,7 @@ export class CharacterCreator extends ApplicationV2 {
         lines.push(`<li>${it.qty > 1 && it.kind !== "equipmentType" ? `${it.qty}× ` : ""}${esc(titleCase(name))}</li>`);
       }
     }
-    for (const c of this.state.cart) { const i = this.#shopItem(c.uid); if (i) lines.push(`<li>${c.qty > 1 ? `${c.qty}× ` : ""}${esc(i.name)} <span class="cc-muted">(gekauft)</span></li>`); }
+    for (const c of this.cstate.cart) { const i = this.#shopItem(c.uid); if (i) lines.push(`<li>${c.qty > 1 ? `${c.qty}× ` : ""}${esc(i.name)} <span class="cc-muted">(gekauft)</span></li>`); }
     return lines.length ? `<ul class="cc-sumlist cols">${lines.join("")}</ul><p><i class="fa-solid fa-coins"></i> Restgeld: <strong>${formatCp(d.money.remaining)}</strong></p>` : `<p class="cc-muted">Keine Ausrüstung.</p>`;
   }
 
@@ -1267,14 +1317,14 @@ export class CharacterCreator extends ApplicationV2 {
 
   #onInput(ev, el) {
     const k = el.dataset.input;
-    if (k === "name") { this.state.name = el.value; this.element.querySelector(".cc-ms-name").textContent = el.value || "Namenloser Held"; this.#save(); }
-    else if (k === "img") { this.state.img = el.value.trim(); this.element.querySelector(".cc-img-preview img")?.setAttribute("src", this.state.img || "icons/svg/mystery-man.svg"); this.#save(); }
-    else if (k === "formula") { this.state.stats.formula = el.value.trim() || this.cfg.rollFormula; this.#save(); }
+    if (k === "name") { this.cstate.name = el.value; this.element.querySelector(".cc-ms-name").textContent = el.value || "Namenloser Held"; this.#save(); }
+    else if (k === "img") { this.cstate.img = el.value.trim(); this.element.querySelector(".cc-img-preview img")?.setAttribute("src", this.cstate.img || "icons/svg/mystery-man.svg"); this.#save(); }
+    else if (k === "formula") { this.cstate.stats.formula = el.value.trim() || this.cfg.rollFormula; this.#save(); }
   }
 
   async #onChange(ev, el) {
     const k = el.dataset.change;
-    const s = this.state;
+    const s = this.cstate;
     if (k === "level") {
       s.startLevel = Number(el.value) || 1;
       // Stufenabhängige Wahlen prüfen
@@ -1292,6 +1342,10 @@ export class CharacterCreator extends ApplicationV2 {
       cur.picks[pi] ??= [];
       cur.picks[pi][si] = el.value || null;
       s.choices[id] = cur;
+    } else if (k === "swapOut") {
+      const st = s.spells.swap ??= {};
+      st[`${el.dataset.kind}Out`] = el.value || null;
+      if (!el.value) st[`${el.dataset.kind}In`] = null;
     } else if (k === "equipPick") {
       s.equip[el.dataset.scope].picks[el.dataset.key] = el.value || null;
     }
@@ -1303,9 +1357,9 @@ export class CharacterCreator extends ApplicationV2 {
   /* -------------------------------------------- */
 
   #go(step) {
-    this.state.visited[this.step] = true;
+    this.cstate.visited[this.step] = true;
     this.step = step;
-    this.state.visited[step] = this.state.visited[step] || false;
+    this.cstate.visited[step] = this.cstate.visited[step] || false;
     this.search = "";
     this.showSources = false;
     this.element?.querySelector(".cc-pop")?.remove();
@@ -1347,7 +1401,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   static async #onSelect(ev, target) {
     const { kind, uid } = target.dataset;
-    const s = this.state;
+    const s = this.cstate;
     if (kind === "race") { if (s.race.uid !== uid) { s.race = { uid, sub: null }; clearChoices(s, "race"); } this.openCard.race = uid; }
     else if (kind === "subrace") { if (s.race.sub !== uid) { s.race.sub = uid; clearChoices(s, "race"); } }
     else if (kind === "background") { if (s.background.uid !== uid) { s.background = { uid }; clearChoices(s, "bg"); s.equip.bg = { mode: "equip", rows: {}, picks: {}, gold: null }; } this.openCard.background = uid; }
@@ -1363,7 +1417,7 @@ export class CharacterCreator extends ApplicationV2 {
   static async #onPick(ev, target) {
     const { choice, value } = target.dataset;
     const max = Number(target.dataset.max) || 1;
-    const s = this.state;
+    const s = this.cstate;
     // Sonderfälle: Bonustalent / ASI-Talent
     if (choice === "bonus:pick") { s.bonusFeat.uid = s.bonusFeat.uid === value ? null : value; clearChoices(s, "bonus"); return this.#rerender(); }
     const asi = choice.match(/^(cls:asi:\d+):pick$/);
@@ -1380,13 +1434,13 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   static async #onAbilityAlt(ev, target) {
-    this.state.choices[target.dataset.choice] = { alt: Number(target.dataset.alt), picks: [] };
+    this.cstate.choices[target.dataset.choice] = { alt: Number(target.dataset.alt), picks: [] };
     await this.#rerender();
   }
 
   static async #onStatMethod(ev, target) {
     const m = target.dataset.method;
-    const s = this.state.stats;
+    const s = this.cstate.stats;
     if (s.method === m) return;
     s.method = m;
     if (m === "pointbuy") s.base = Object.fromEntries(ABILITIES.map((a) => [a, 8]));
@@ -1396,7 +1450,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   static async #onPointBuy(ev, target) {
     const a = target.dataset.ability, delta = Number(target.dataset.delta);
-    const s = this.state.stats;
+    const s = this.cstate.stats;
     const v = s.base[a] + delta;
     if (POINT_BUY_COST[v] == null) return;
     const spent = pointBuySpent({ ...s.base, [a]: v });
@@ -1406,7 +1460,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   static async #onRollStats() {
-    const s = this.state.stats;
+    const s = this.cstate.stats;
     if (this.cfg.rollAttempts && s.attempts >= this.cfg.rollAttempts) return;
     const formula = this.cfg.rollPlayerEdit ? (s.formula || this.cfg.rollFormula) : this.cfg.rollFormula;
     if (!Roll.validate(formula)) return ui.notifications.warn(`„${formula}“ ist keine gültige Würfelformel.`);
@@ -1416,7 +1470,7 @@ export class CharacterCreator extends ApplicationV2 {
     s.assign = {};
     s.attempts++;
     // Chatnachricht mit allen Würfen
-    const name = this.state.name || game.user.name;
+    const name = this.cstate.name || game.user.name;
     const content = `<div class="ascandir-cc-chat">
       <header><i class="fa-solid fa-dice"></i> Attributswürfe ${this.cfg.rollAttempts ? `<span>(Versuch ${s.attempts}/${this.cfg.rollAttempts})</span>` : s.attempts > 1 ? `<span>(Versuch ${s.attempts})</span>` : ""}</header>
       <div class="cc-chat-formula">${esc(formula)} × ${rolls.length}</div>
@@ -1449,25 +1503,25 @@ export class CharacterCreator extends ApplicationV2 {
     await game.settings.set(ID, "playerSourceFilter", [...this.disabledSources]); await this.render();
   }
 
-  static async #onEquipMode(ev, target) { this.state.equip[target.dataset.scope].mode = target.dataset.mode; await this.#rerender(); }
+  static async #onEquipMode(ev, target) { this.cstate.equip[target.dataset.scope].mode = target.dataset.mode; await this.#rerender(); }
 
   static async #onEquipRow(ev, target) {
     if (ev.target.closest("select, a")) return;
-    const st = this.state.equip[target.dataset.scope];
+    const st = this.cstate.equip[target.dataset.scope];
     st.rows[target.dataset.row] = target.dataset.letter;
     await this.#rerender();
   }
 
   static async #onRollGold(ev, target) {
     const r = await new Roll(target.dataset.formula).evaluate();
-    this.state.equip[target.dataset.scope].gold = r.total * 100;
-    await r.toMessage({ speaker: { alias: this.state.name || game.user.name }, flavor: "Startgold" });
+    this.cstate.equip[target.dataset.scope].gold = r.total * 100;
+    await r.toMessage({ speaker: { alias: this.cstate.name || game.user.name }, flavor: "Startgold" });
     await this.#rerender();
   }
 
   static async #onSpell(ev, target) {
     const { block, uid, sub } = target.dataset;
-    const s = this.state;
+    const s = this.cstate;
     if (block === "cls") {
       const st = s.spells.cls ??= { cantrips: [], spells: [], prepared: [] };
       const arr = st[sub];
@@ -1488,7 +1542,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   static async #onPrepare(ev, target) {
-    const st = this.state.spells.cls;
+    const st = this.cstate.spells.cls;
     if (!st) return;
     const uid = target.dataset.uid;
     const i = st.prepared.indexOf(uid);
@@ -1501,13 +1555,13 @@ export class CharacterCreator extends ApplicationV2 {
   static async #onCart(ev, target) {
     const { uid } = target.dataset;
     const delta = Number(target.dataset.delta);
-    const cart = this.state.cart;
+    const cart = this.cstate.cart;
     const item = this.#shopItem(uid);
     let row = cart.find((c) => c.uid === uid);
     if (delta > 0 && item && item.price > this.d.money.remaining) return ui.notifications.warn("Dafür reicht dein Geld nicht.");
     if (!row && delta > 0) cart.push(row = { uid, qty: 0 });
     if (row) row.qty += delta;
-    this.state.cart = cart.filter((c) => c.qty > 0);
+    this.cstate.cart = cart.filter((c) => c.qty > 0);
     await this.#rerender();
   }
 
@@ -1515,19 +1569,19 @@ export class CharacterCreator extends ApplicationV2 {
 
   static async #onAsiMode(ev, target) {
     const id = target.dataset.choice;
-    this.state.choices[id] = target.dataset.mode === "feat" ? { mode: "feat", feat: null } : { mode: "asi", picks: {} };
-    clearChoices(this.state, `${id}:feat`);
+    this.cstate.choices[id] = target.dataset.mode === "feat" ? { mode: "feat", feat: null } : { mode: "asi", picks: {} };
+    clearChoices(this.cstate, `${id}:feat`);
     await this.#rerender();
   }
 
   static async #onAsiPoint(ev, target) {
     const id = target.dataset.choice, a = target.dataset.ability, delta = Number(target.dataset.delta);
-    const cur = this.state.choices[id]?.mode === "asi" ? this.state.choices[id] : { mode: "asi", picks: {} };
+    const cur = this.cstate.choices[id]?.mode === "asi" ? this.cstate.choices[id] : { mode: "asi", picks: {} };
     const used = Object.values(cur.picks).reduce((x, y) => x + Number(y || 0), 0);
     const n = Number(cur.picks[a] || 0) + delta;
     if (n < 0 || n > 2 || (delta > 0 && used >= 2)) return;
     cur.picks[a] = n;
-    this.state.choices[id] = cur;
+    this.cstate.choices[id] = cur;
     await this.#rerender();
   }
 
@@ -1543,13 +1597,13 @@ export class CharacterCreator extends ApplicationV2 {
 
   static async #onPickImage() {
     const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
-    new FP({ type: "image", current: this.state.img, callback: (path) => { this.state.img = path; this.#rerender(); } }).render(true);
+    new FP({ type: "image", current: this.cstate.img, callback: (path) => { this.cstate.img = path; this.#rerender(); } }).render(true);
   }
 
   static async #onRestart() {
     const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Neu beginnen?" }, content: "<p>Alle bisherigen Eingaben werden verworfen.</p>", yes: { label: "Ja, neu beginnen" }, no: { label: "Abbrechen", default: true } });
     if (!ok) return;
-    this.state = newState(this.#stateSettings());
+    this.cstate = newState(this.#stateSettings());
     this.step = "name";
     this.openCard = {};
     await game.user.unsetFlag(ID, "draft");
@@ -1562,8 +1616,8 @@ export class CharacterCreator extends ApplicationV2 {
     if (this.mode === "levelup") return this.#finishLevelUp();
     const d = this.d;
     const errors = d.problems.filter((p) => p.severity === "error");
-    if (!this.state.name.trim()) { ui.notifications.warn("Bitte gib deinem Charakter zuerst einen Namen."); this.#go("name"); return this.render(); }
-    if (!this.state.cls.uid) { ui.notifications.warn("Bitte wähle zuerst eine Klasse."); this.#go("class"); return this.render(); }
+    if (!this.cstate.name.trim()) { ui.notifications.warn("Bitte gib deinem Charakter zuerst einen Namen."); this.#go("name"); return this.render(); }
+    if (!this.cstate.cls.uid) { ui.notifications.warn("Bitte wähle zuerst eine Klasse."); this.#go("class"); return this.render(); }
     if (errors.length) {
       const ok = await foundry.applications.api.DialogV2.confirm({
         window: { title: "Offene Punkte" },
@@ -1579,7 +1633,7 @@ export class CharacterCreator extends ApplicationV2 {
       if (actor) {
         await game.user.unsetFlag(ID, "draft");
         ui.notifications.info(`${actor.name} wurde erstellt!`);
-        this.state = newState(this.#stateSettings());
+        this.cstate = newState(this.#stateSettings());
         this.step = "name";
         await this.close();
         actor.sheet?.render(true);
@@ -1732,7 +1786,7 @@ export class CharacterCreator extends ApplicationV2 {
     const lu = this.lu, t = lu.target;
     if (!t) return `<p class="cc-muted">Wähle zuerst eine Klasse.</p>`;
     const clsEnt = this.catalog.get(t.uid);
-    const sc = this.catalog.get(this.state.cls.sub);
+    const sc = this.catalog.get(this.cstate.cls.sub);
     const newOf = (type) => [...d.grants[type].keys()].filter((k) => !lu.grants[type].has(k));
     const ab = ABILITIES.filter((a) => d.final[a] !== lu.scores[a]).map((a) => `${ABILITY_LABEL[a]} ${lu.scores[a]} → ${d.final[a]}`);
     const profs = [
@@ -1747,12 +1801,15 @@ export class CharacterCreator extends ApplicationV2 {
     const feats = d.feats.map((f) => `<li class="${f.duplicate ? "cc-dup" : ""}">${f.duplicate ? '<i class="fa-solid fa-triangle-exclamation"></i> ' : ""}<strong>${esc(f.ent.name)}</strong></li>`).join("");
     const opts = [];
     for (const c of d.contribs) for (const ch of c.choices) {
-      const vals = Array.isArray(this.state.choices[ch.id]) ? this.state.choices[ch.id] : [];
+      const vals = Array.isArray(this.cstate.choices[ch.id]) ? this.cstate.choices[ch.id] : [];
       if (ch.type === "optfeature") vals.forEach((u) => opts.push(this.catalog.get(u)?.name ?? u));
       if (ch.type === "option") vals.forEach((v) => opts.push(ch.options.find((o) => `${o.kind}::${o.ref}` === v)?.name ?? v));
       if (ch.type === "itemChoice") vals.forEach((u) => opts.push(fromUuidSync(u)?.name ?? u));
     }
-    const spellNames = [...(this.state.spells.cls?.cantrips ?? []), ...(this.state.spells.cls?.spells ?? []), ...Object.entries(this.state.spells).filter(([k]) => k !== "cls").flatMap(([, v]) => v)].map((u) => this.catalog.get(u)?.name).filter(Boolean);
+    const spellNames = [...(this.cstate.spells.cls?.cantrips ?? []), ...(this.cstate.spells.cls?.spells ?? []), ...Object.entries(this.cstate.spells).filter(([k]) => !["cls", "swap"].includes(k)).flatMap(([, v]) => v)].map((u) => this.catalog.get(u)?.name).filter(Boolean);
+    const sw = this.cstate.spells.swap ?? {};
+    const swaps = [["cantripOut", "cantripIn"], ["spellOut", "spellIn"]].filter(([o, i]) => sw[o] && sw[i])
+      .map(([o, i]) => `${this.lu.ownedSpells.find((x) => x.id === sw[o])?.name ?? "?"} → ${this.catalog.get(sw[i])?.name ?? "?"}`);
     const errors = d.problems.filter((p) => p.severity === "error"), warns = d.problems.filter((p) => p.severity === "warn");
     const stepLabel = (id) => ALL_STEPS.find((x) => x.id === id)?.label ?? id;
     const plist = (arr, cls2) => arr.map((p) => `<li class="${cls2}"><span>${esc(p.text)}</span>${p.step && p.step !== "lu-summary" ? `<button type="button" class="cc-link" data-action="goto" data-step="${p.step}">→ ${esc(stepLabel(p.step))}</button>` : ""}</li>`).join("");
@@ -1768,8 +1825,48 @@ export class CharacterCreator extends ApplicationV2 {
           ${ab.length ? `<div><span>Attribute</span><strong>${esc(ab.join(", "))}</strong></div>` : ""}
           ${profs.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v.join(", "))}</strong></div>`).join("") || (ab.length ? "" : '<p class="cc-muted">Keine Änderungen.</p>')}</div></section>
         <section class="cc-panel"><h3 class="cc-h3">Talente</h3>${feats ? `<ul class="cc-sumlist">${feats}</ul>` : '<p class="cc-muted">Keine neuen Talente.</p>'}</section>
-        <section class="cc-panel"><h3 class="cc-h3">Neue Zauber</h3>${spellNames.length ? `<p>${esc(spellNames.join(", "))}</p>` : '<p class="cc-muted">Keine.</p>'}</section>
+        <section class="cc-panel"><h3 class="cc-h3">Neue Zauber</h3>${spellNames.length ? `<p>${esc(spellNames.join(", "))}</p>` : '<p class="cc-muted">Keine.</p>'}
+          ${swaps.length ? `<h3 class="cc-h3">Getauscht</h3><ul class="cc-sumlist">${swaps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</section>
       </div></div>`;
+  }
+
+  #swapBlock(d) {
+    const sw = d.swap;
+    const st = this.cstate.spells.swap ?? {};
+    const clsEnt = this.catalog.get(this.cstate.cls.uid);
+    const all = this.#filtered(this.catalog.classSpellList(clsEnt, d.clsRules, { maxLevel: sw.maxLevel }));
+    const chosenNew = [...(this.cstate.spells.cls?.cantrips ?? []), ...(this.cstate.spells.cls?.spells ?? [])];
+    const avail = all.filter((sp) => !this.lu.spellNames.has(lc(sp.name)) && !chosenNew.includes(sp.uid));
+    const part = (kind, owned, cantrip) => {
+      const outKey = `${kind}Out`, inKey = `${kind}In`;
+      const out = st[outKey];
+      const options = owned.map((o) => `<option value="${o.id}" ${out === o.id ? "selected" : ""}>${esc(o.name)}${o.level ? ` (Grad ${o.level})` : ""}</option>`).join("");
+      let html = `<div class="cc-choice cc-searchable">${choiceHead(cantrip ? "Einen Zaubertrick austauschen" : "Einen Zauber austauschen", out && st[inKey] ? 1 : 0, out ? 1 : 0, "Optional – du darfst beim Stufenaufstieg einen tauschen.")}`;
+      if (!owned.length) return html + `<p class="cc-muted">Keine ${cantrip ? "Zaubertricks" : "Zauber"} dieser Klasse auf dem Bogen gefunden.</p></div>`;
+      html += `<label class="cc-field inline"><span>Vergessen:</span><select data-change="swapOut" data-kind="${kind}"><option value="">– nichts tauschen –</option>${options}</select></label>`;
+      if (out) {
+        const list = avail.filter((sp) => (cantrip ? sp.level === 0 : sp.level > 0)).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+        html += `<p class="cc-hint">Stattdessen lernen:</p><div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div><div class="cc-picklist">`;
+        let lastLv = null;
+        for (const sp of list) {
+          if (!cantrip && sp.level !== lastLv) { html += `<div class="cc-lvhead">Grad ${sp.level}</div>`; lastLv = sp.level; }
+          html += this.#spellRow(sp, { on: st[inKey] === sp.uid, disabled: false, action: "swap", block: "swap", sub: inKey });
+        }
+        html += `${list.length ? "" : '<em class="cc-muted">Keine passenden Zauber gefunden.</em>'}</div>`;
+      }
+      return html + `</div>`;
+    };
+    let html = `<section class="cc-panel cc-spellblock"><h2 class="cc-h2"><i class="fa-solid fa-right-left"></i> Zauber austauschen</h2>`;
+    if (sw.cantrip) html += part("cantrip", sw.cantrips, true);
+    if (sw.spell) html += part("spell", sw.spells, false);
+    return html + `</section>`;
+  }
+
+  static async #onSwap(ev, target) {
+    const st = this.cstate.spells.swap ??= {};
+    const k = target.dataset.sub;
+    st[k] = st[k] === target.dataset.uid ? null : target.dataset.uid;
+    await this.render();
   }
 
   static async #onLuPick(ev, target) {
@@ -1787,10 +1884,10 @@ export class CharacterCreator extends ApplicationV2 {
     lu.hp = { method: null, value: null };
     const allowed = Object.entries(this.cfg.luHp ?? {}).filter(([, v]) => v).map(([k]) => k);
     if (allowed.length === 1 && allowed[0] !== "roll") lu.hp = { method: allowed[0], value: allowed[0] === "max" ? lu.target.hd : Math.floor(lu.target.hd / 2) + 1 };
-    this.state.cls = { uid, sub: existing?.subEnt?.uid ?? null };
-    this.state.startLevel = lu.total + 1;
-    this.state.choices = {};
-    this.state.spells = {};
+    this.cstate.cls = { uid, sub: existing?.subEnt?.uid ?? null };
+    this.cstate.startLevel = lu.total + 1;
+    this.cstate.choices = {};
+    this.cstate.spells = {};
     this.openCard["lu-class"] = null;
     await this.render();
   }
@@ -1826,7 +1923,7 @@ export class CharacterCreator extends ApplicationV2 {
     if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Wird angewendet …`; }
     try {
       await applyLevelUp(this, d);
-      ui.notifications.info(`${this.actor.name} ist jetzt Stufe ${this.state.startLevel}!`);
+      ui.notifications.info(`${this.actor.name} ist jetzt Stufe ${this.cstate.startLevel}!`);
       CharacterCreator.forgetLevelUp(this.actor.id);
       await this.close();
       this.actor.sheet?.render(true);
@@ -1840,6 +1937,12 @@ export class CharacterCreator extends ApplicationV2 {
   /* Zugriff für build.js */
   chosenEquipment(scope, rules) { return this.#chosenEquipment(scope, rules); }
   shopItem(uid) { return this.#shopItem(uid); }
+}
+
+/** Fehler sichtbar machen (Foundry schreibt sie sonst nur in die Konsole). */
+function reportError(e) {
+  console.error(`${ID} |`, e);
+  ui.notifications?.error(`Charaktercreator: ${e?.message ?? e}`, { permanent: true });
 }
 
 function titleCase(s) { return String(s ?? "").split(" ").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" "); }

@@ -97,8 +97,12 @@ export async function readActor(actor, catalog) {
   const featNames = new Set(actor.items.filter((i) => i.type === "feat" && ["feat"].includes(i.system?.type?.value)).map((i) => lc(i.name.replace(/\s*\(.*\)$/, ""))));
   const featureNames = new Set(actor.items.filter((i) => i.type === "feat").map((i) => lc(i.name)));
   const spellNames = new Set(actor.items.filter((i) => i.type === "spell").map((i) => lc(i.name)));
+  const ownedSpells = actor.items.filter((i) => i.type === "spell").map((i) => ({
+    id: i.id, name: i.name, level: Number(i.system?.level) || 0, sourceItem: i.system?.sourceItem ?? "",
+    method: i.system?.method ?? i.system?.preparation?.mode ?? "spell", prepared: Number(i.system?.prepared ?? 1)
+  }));
   const total = classes.reduce((a, c) => a + c.level, 0) || Number(sys.details?.level) || 0;
-  return { actor, classes, scores, grants, featNames, featureNames, spellNames, total, conMod: mod(scores.con), hp: { method: null, value: null }, target: null };
+  return { actor, classes, scores, grants, featNames, featureNames, spellNames, ownedSpells, total, conMod: mod(scores.con), hp: { method: null, value: null }, target: null };
 }
 
 /* -------------------------------------------- */
@@ -130,7 +134,7 @@ function castingAt(rules, level, scores) {
 }
 
 export function deriveLevelUp(app) {
-  const { catalog, state, lu, cfg } = app;
+  const { catalog, cstate: state, lu, cfg } = app;
   const L = state.startLevel;
   const N = lu.newClassLevel ?? 1;
   const problems = [];
@@ -265,12 +269,40 @@ export function deriveLevelUp(app) {
     }
   }
 
+  // Zauber tauschen (nur beim Steigern einer bestehenden Klasse)
+  let swap = null;
+  if (r && !lu.isNew && lu.target) {
+    const castR = own && (own.maxLevel || own.cantrips) ? r : sr;
+    const now = castR ? castingAt(castR, N, final) : null;
+    if (now && (now.maxLevel || now.cantrips)) {
+      const sc = castR.spellcasting ?? {};
+      const modern = clsEnt.edition === "one" || castR.isPack;
+      const spellOk = now.mode === "known" || sc.change === "level" || (castR.isPack && now.mode !== "spellbook");
+      const cantripOk = modern && (castingAt(castR, N - 1, lu.scores)?.cantrips ?? 0) > 0;
+      // Zauber dieser Klasse: über sourceItem, sonst (nur eine Zauberklasse) alle nicht dauerhaft vorbereiteten
+      const ident = lu.target.identifier;
+      let mine = lu.ownedSpells.filter((x) => x.sourceItem === `class:${ident}`);
+      const casterClasses = lu.classes.filter((c) => castingAt(catalog.rulesSync(c.ent), c.level, lu.scores));
+      if (!mine.length && casterClasses.length <= 1) mine = lu.ownedSpells.filter((x) => ["spell", "pact", "prepared", "pact"].includes(x.method) && x.prepared !== 2);
+      if (spellOk || cantripOk) {
+        swap = {
+          spell: spellOk, cantrip: cantripOk, maxLevel: now.maxLevel,
+          spells: mine.filter((x) => x.level > 0).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name)),
+          cantrips: mine.filter((x) => x.level === 0).sort((a, b) => a.name.localeCompare(b.name))
+        };
+        const st = state.spells.swap ?? {};
+        if (st.spellOut && !st.spellIn) problems.push({ step: "spells", severity: "error", text: "Zauber tauschen: Wähle einen Ersatz für den vergessenen Zauber." });
+        if (st.cantripOut && !st.cantripIn) problems.push({ step: "spells", severity: "error", text: "Zaubertrick tauschen: Wähle einen Ersatz-Zaubertrick." });
+      }
+    }
+  }
+
   // Trefferpunkte
   const hpGain = lu.hp.value != null ? Math.max(1, lu.hp.value + mod(final.con)) : 0;
 
   return {
     contribs, base, bonus, final, grants, takenBefore, feats, problems, level: L, prof: profBonus(L), casting,
-    clsRules: r, scRules: sr, classLevel: N, features, hpGain, hp: hpGain, money: { start: 0, spent: 0, remaining: 0 }
+    clsRules: r, scRules: sr, classLevel: N, features, hpGain, hp: hpGain, swap, money: { start: 0, spent: 0, remaining: 0 }
   };
 }
 

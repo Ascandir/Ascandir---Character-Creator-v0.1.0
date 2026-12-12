@@ -15,12 +15,14 @@ function canLevelUp(actor) {
 
 function levelUp(actor) {
   if (!canLevelUp(actor)) return ui.notifications.warn("Du darfst diesen Charakter nicht aufsteigen lassen.");
-  return CharacterCreator.levelUp(actor);
+  try { return CharacterCreator.levelUp(actor); }
+  catch (e) { console.error(`${ID} |`, e); ui.notifications.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
 
 function open() {
   if (!canUse()) return ui.notifications.warn("Der Spielleiter hat den Charaktercreator für Spieler deaktiviert.");
-  return CharacterCreator.open();
+  try { return CharacterCreator.open(); }
+  catch (e) { console.error(`${ID} |`, e); ui.notifications.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
 
 Hooks.once("init", () => {
@@ -74,7 +76,6 @@ Hooks.on("ascandirManager.register", (manager) => {
       const actor = canvas?.tokens?.controlled?.[0]?.actor ?? game.user.character;
       if (!actor) return ui.notifications.warn("Wähle einen Token aus oder weise dir einen Charakter zu.");
       levelUp(actor);
-    } },
-    { name: "settings", title: "Charaktercreator einrichten", icon: "fa-solid fa-sliders", gm: true, onClick: () => new CreatorSettings().render({ force: true }) }
+    } }
   ]);
 });

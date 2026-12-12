@@ -9,8 +9,18 @@ import { esc } from "./render.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
+/** Hell/Dunkel nach Spielereinstellung (oder automatisch nach Foundry-Design). */
+export function applyTheme(el) {
+  if (!el) return;
+  let t = "auto";
+  try { t = game.settings.get(ID, "theme") ?? "auto"; } catch (e) { /* noch nicht registriert */ }
+  el.classList.toggle("cc-dark", t === "dark");
+  el.classList.toggle("cc-light", t === "light");
+}
+
 export function registerSettings() {
   game.settings.register(ID, "config", { scope: "world", config: false, type: Object, default: foundry.utils.deepClone(DEFAULTS), onChange: () => clearCache() });
+  game.settings.register(ID, "theme", { scope: "client", config: false, type: String, default: "auto" });
   game.settings.register(ID, "playerSourceFilter", { scope: "client", config: false, type: Array, default: [] });
   game.settings.registerMenu(ID, "configMenu", {
     name: "Charaktercreator einrichten",
@@ -34,10 +44,12 @@ export class CreatorSettings extends ApplicationV2 {
     position: { width: 960, height: 760 },
     form: { handler: CreatorSettings.#onSubmit, closeOnSubmit: false, submitOnChange: false },
     actions: {
-      tab: CreatorSettings.#onTab,
+      setTab: CreatorSettings.#onTab,
       src: CreatorSettings.#onSrc,
       srcPreset: CreatorSettings.#onPreset,
-      reloadData: CreatorSettings.#onReload
+      reloadData: CreatorSettings.#onReload,
+      checkAll: CreatorSettings.#onCheckAll,
+      theme: CreatorSettings.#onTheme
     }
   };
 
@@ -83,16 +95,21 @@ export class CreatorSettings extends ApplicationV2 {
     const el = document.createElement("div");
     el.className = "cc-set";
     const tabs = [["sources", "fa-book-open", "Quellen"], ["rules", "fa-dice-d20", "Regeln"], ["shop", "fa-store", "Laden"], ["advanced", "fa-gears", "Erweitert"]];
-    el.innerHTML = `<nav class="cc-set-tabs">${tabs.map(([k, i, l]) => `<button type="button" class="${this.tab === k ? "on" : ""}" data-action="tab" data-tab="${k}"><i class="fa-solid ${i}"></i> ${l}</button>`).join("")}</nav>
+    el.innerHTML = `<nav class="cc-set-tabs">${tabs.map(([k, i, l]) => `<button type="button" class="${this.tab === k ? "on" : ""}" data-action="setTab" data-tab="${k}"><i class="fa-solid ${i}"></i> ${l}</button>`).join("")}</nav>
       <div class="cc-set-body">
         <section class="${this.tab === "sources" ? "" : "hidden"}">${this.#sourcesTab()}</section>
         <section class="${this.tab === "rules" ? "" : "hidden"}">${this.#rulesTab()}</section>
         <section class="${this.tab === "shop" ? "" : "hidden"}">${this.#shopTab()}</section>
         <section class="${this.tab === "advanced" ? "" : "hidden"}">${this.#advancedTab()}</section>
       </div>
-      <footer class="cc-set-foot"><span class="cc-hint">Diese Einstellungen gelten für alle Spieler. Spieler können im Creator nur innerhalb der hier freigegebenen Quellen filtern.</span>
+      <footer class="cc-set-foot"><button type="button" class="cc-btn small" data-action="theme"><i class="fa-solid fa-circle-half-stroke"></i> Design: ${{ auto: "automatisch", light: "hell", dark: "dunkel" }[game.settings.get(ID, "theme")] ?? "automatisch"}</button><span class="cc-hint">Diese Einstellungen gelten für alle Spieler. Spieler können im Creator nur innerhalb der hier freigegebenen Quellen filtern.</span>
         <button type="submit" class="cc-btn primary"><i class="fa-solid fa-floppy-disk"></i> Speichern</button></footer>`;
     return el;
+  }
+
+  _onRender(ctx, opts) {
+    super._onRender?.(ctx, opts);
+    applyTheme(this.element);
   }
 
   _replaceHTML(result, content) {
@@ -100,6 +117,11 @@ export class CreatorSettings extends ApplicationV2 {
     content.replaceChildren(result);
     const b = content.querySelector(".cc-set-body");
     if (b) b.scrollTop = top;
+  }
+
+  #listHead(name) {
+    return `<div class="cc-checklist-head"><button type="button" class="cc-btn small" data-action="checkAll" data-name="${name}" data-on="1"><i class="fa-solid fa-check-double"></i> Alle</button>
+      <button type="button" class="cc-btn small" data-action="checkAll" data-name="${name}" data-on="0"><i class="fa-regular fa-square"></i> Keine</button></div>`;
   }
 
   #check(name, label, checked, hint = "") {
@@ -136,13 +158,13 @@ export class CreatorSettings extends ApplicationV2 {
         // Partnered
         html += `<h2 class="cc-h2"><i class="fa-solid fa-handshake"></i> Partnered-Inhalte</h2>
           <p class="cc-hint">Offiziell lizenzierte Fremdinhalte, die 5e.tools im Bereich „Partnered“ führt. Sie werden aus dem 5e.tools-Homebrew-Archiv geladen.</p>
-          <div class="cc-checklist">${(this.partnered ?? []).map((p) => `<label class="cc-check-row small"><input type="checkbox" name="partnered" value="${esc(p.file)}" ${c.partneredFiles.includes(p.file) ? "checked" : ""}>
+          ${this.#listHead("partnered")}<div class="cc-checklist">${(this.partnered ?? []).map((p) => `<label class="cc-check-row small"><input type="checkbox" name="partnered" value="${esc(p.file)}" ${c.partneredFiles.includes(p.file) ? "checked" : ""}>
             <span><strong>${esc(p.sources.map((s) => s.name).join(" / "))}</strong><small>${esc(p.file.split(";")[0])} · ${esc(p.kinds.map((k) => KIND_LABEL[k] ?? k).filter((v, i, a) => a.indexOf(v) === i).join(", "))}</small></span></label>`).join("") || '<em class="cc-muted">Keine gefunden.</em>'}</div>`;
       }
     }
     html += `<h2 class="cc-h2"><i class="fa-solid fa-box-archive"></i> Kompendien als zusätzliche Quelle</h2>
       <p class="cc-hint">Rassen, Hintergründe, Klassen, Unterklassen, Talente und Zauber aus diesen Kompendien erscheinen zusätzlich im Creator (z. B. eure gepflegten Kompendien oder das dnd5e-SRD).</p>
-      <div class="cc-checklist">${itemPacks().map((p) => `<label class="cc-check-row small"><input type="checkbox" name="packs" value="${esc(p.id)}" ${c.packs.includes(p.id) ? "checked" : ""}><span><strong>${esc(p.title)}</strong><small>${esc(p.id)}</small></span></label>`).join("")}</div>`;
+      ${this.#listHead("packs")}<div class="cc-checklist">${itemPacks().map((p) => `<label class="cc-check-row small"><input type="checkbox" name="packs" value="${esc(p.id)}" ${c.packs.includes(p.id) ? "checked" : ""}><span><strong>${esc(p.title)}</strong><small>${esc(p.id)}</small></span></label>`).join("")}</div>`;
     return html;
   }
 
@@ -200,7 +222,7 @@ export class CreatorSettings extends ApplicationV2 {
       </div>
       <p class="cc-hint">Bei 5e.tools gelten dieselben Quellen wie im Reiter „Quellen“.</p>
       <h3 class="cc-h3">Kompendien für den Laden</h3>
-      <div class="cc-checklist">${itemPacks().map((p) => `<label class="cc-check-row small"><input type="checkbox" name="shopPacks" value="${esc(p.id)}" ${c.shopPacks.includes(p.id) ? "checked" : ""}><span><strong>${esc(p.title)}</strong><small>${esc(p.id)}</small></span></label>`).join("")}</div>`;
+      ${this.#listHead("shopPacks")}<div class="cc-checklist">${itemPacks().map((p) => `<label class="cc-check-row small"><input type="checkbox" name="shopPacks" value="${esc(p.id)}" ${c.shopPacks.includes(p.id) ? "checked" : ""}><span><strong>${esc(p.title)}</strong><small>${esc(p.id)}</small></span></label>`).join("")}</div>`;
   }
 
   #advancedTab() {
@@ -214,7 +236,7 @@ export class CreatorSettings extends ApplicationV2 {
       <p class="cc-hint">Spieler ohne das Recht „Neue Akteure erstellen“ brauchen einen eingeloggten Spielleiter – der Charakter wird dann automatisch über den SL angelegt.</p>
       <h2 class="cc-h2"><i class="fa-solid fa-link"></i> Gegenstände, Zauber und Talente aus Kompendien übernehmen</h2>
       ${this.#check("preferPacks", "Wenn vorhanden, Einträge mit gleichem Namen aus Kompendien verwenden", c.preferPacks, "Dann haben Zauber, Waffen und Talente die fertigen Aktivitäten und Bilder aus euren Kompendien (z. B. von Plutonium importiert).")}
-      <div class="cc-checklist">${itemPacks().map((p) => `<label class="cc-check-row small"><input type="checkbox" name="matchPacks" value="${esc(p.id)}" ${c.matchPacks.includes(p.id) ? "checked" : ""}><span><strong>${esc(p.title)}</strong><small>${esc(p.id)}</small></span></label>`).join("")}</div>
+      ${this.#listHead("matchPacks")}<div class="cc-checklist">${itemPacks().map((p) => `<label class="cc-check-row small"><input type="checkbox" name="matchPacks" value="${esc(p.id)}" ${c.matchPacks.includes(p.id) ? "checked" : ""}><span><strong>${esc(p.title)}</strong><small>${esc(p.id)}</small></span></label>`).join("")}</div>
       <p class="cc-hint">Ist keines angehakt, werden alle Kompendien durchsucht.</p>
       <h2 class="cc-h2"><i class="fa-solid fa-globe"></i> Datenquelle</h2>
       <label class="cc-field"><span>5e.tools-Daten (leer = Standard)</span><input type="text" name="dataUrl" value="${esc(c.dataUrl)}" placeholder="https://raw.githubusercontent.com/5etools-mirror-3/5etools-src/main/"></label>
@@ -295,6 +317,19 @@ export class CreatorSettings extends ApplicationV2 {
     }
     this.cfg.sources = [...this.sources];
     await this.render();
+  }
+
+  static async #onTheme() {
+    this.#collect();
+    const order = ["auto", "light", "dark"];
+    const cur = game.settings.get(ID, "theme") ?? "auto";
+    await game.settings.set(ID, "theme", order[(order.indexOf(cur) + 1) % order.length]);
+    await this.render();
+  }
+
+  static #onCheckAll(ev, target) {
+    const on = target.dataset.on === "1";
+    this.element.querySelectorAll(`input[name="${target.dataset.name}"]`).forEach((i) => { i.checked = on; });
   }
 
   static async #onReload() { clearCache(); this.loadState = null; await this.render(); }

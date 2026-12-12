@@ -302,7 +302,7 @@ function stackItems(items) {
 const SKIP_TRAITS = new Set(["age", "size", "speed", "languages", "alignment", "creature type", "ability score increase", "ability score increases"]);
 
 export async function assemble(app, d) {
-  const { catalog, cfg, state: s } = app;
+  const { catalog, cfg, cstate: s } = app;
   const L = s.startLevel;
   const items = [];
   const race = catalog.get(s.race.uid), sub = catalog.get(s.race.sub), bg = catalog.get(s.background.uid);
@@ -477,7 +477,7 @@ export async function assemble(app, d) {
 
 /** Items für gewählte Optionen, optionale Features, Kompendium-Wahlen und Talente. */
 async function choiceItems(app, d) {
-  const { catalog, state: s } = app;
+  const { catalog, cstate: s } = app;
   const items = [];
   for (const c of d.contribs) for (const ch of c.choices) {
     const vals = Array.isArray(s.choices[ch.id]) ? s.choices[ch.id] : [];
@@ -524,7 +524,7 @@ async function optFeatureItem(app, ent, o = null) {
 }
 
 async function spellItems(app, d, clsIdent) {
-  const { catalog, state: s } = app;
+  const { catalog, cstate: s } = app;
   const out = [];
   const seen = new Set();
   const push = async (ent, opts) => {
@@ -617,7 +617,7 @@ const toArr = (v) => (v instanceof Set ? [...v] : Array.isArray(v) ? [...v] : []
  * @param {object} d              Ergebnis von deriveLevelUp()
  */
 export async function applyLevelUp(app, d) {
-  const { catalog, lu, state: s } = app;
+  const { catalog, lu, cstate: s } = app;
   const actor = lu.actor;
   const N = lu.newClassLevel;
   const target = lu.target;
@@ -693,6 +693,18 @@ export async function applyLevelUp(app, d) {
   const spells = await spellItems(app, d, clsIdent);
   items.push(...spells.filter((sp) => !lu.spellNames.has(lc(sp.name))));
 
+  // --- Zauber tauschen
+  const sw = s.spells.swap ?? {};
+  const removeIds = [];
+  for (const [outK, inK] of [["cantripOut", "cantripIn"], ["spellOut", "spellIn"]]) {
+    if (!sw[outK] || !sw[inK]) continue;
+    const old = actor.items.get(sw[outK]);
+    const ent = catalog.get(sw[inK]);
+    if (!old || !ent) continue;
+    const data = await spellItem(app, ent, { method: old.system?.method || "spell", prepared: Number(old.system?.prepared ?? 1), sourceItem: old.system?.sourceItem || `class:${clsIdent}`, ability: old.system?.ability || null });
+    if (data) { items.push(data); removeIds.push(old.id); }
+  }
+
   // --- Actor-Werte
   const sys = actor.system;
   const upd = {};
@@ -712,6 +724,7 @@ export async function applyLevelUp(app, d) {
   upd["system.traits.dr.value"] = union(sys.traits?.dr?.value, d.grants.resist);
   upd["system.attributes.hp.value"] = (Number(sys.attributes?.hp?.value) || 0) + d.hpGain;
   await actor.update(upd);
+  if (removeIds.length) await actor.deleteEmbeddedDocuments("Item", removeIds);
   if (items.length) await actor.createEmbeddedDocuments("Item", items);
 
   // --- Chat
