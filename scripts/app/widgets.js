@@ -38,8 +38,9 @@ export function chips(ch, { selected = [], taken = null, options = null, labelFn
 /** Überschrift einer Wahl mit Zähler. */
 export function choiceHead(label, have, need, hint = "") {
   const done = have >= need;
+  const counter = need > 0 ? `<span class="cc-counter ${done ? "done" : ""}">${have}/${need}</span>` : "";
   return `<div class="cc-choice-head"><span class="cc-choice-label">${esc(label)}</span>
-    <span class="cc-counter ${done ? "done" : ""}">${have}/${need}</span>${hint ? `<span class="cc-hint">${hint}</span>` : ""}</div>`;
+    ${counter}${hint ? `<span class="cc-hint">${hint}</span>` : ""}</div>`;
 }
 
 /** Attributswerterhöhung mit Alternativen. */

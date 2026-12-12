@@ -261,9 +261,13 @@ function itemData(catalog, raw, qty = 1) {
 }
 
 /** 5e.tools-Gegenstand (inkl. Pack-Inhalt) als Liste von Items. */
-async function itemsFor(app, uid, qty = 1, depth = 0) {
+async function itemsFor(app, uid, qty = 1, depth = 0, displayName = null) {
   const raw = app.catalog.ft?.find("item", uid, "PHB");
-  if (!raw) return [];
+  if (!raw) {
+    // Unbekannt (z. B. Gegenstandsgruppen wie „Holy Symbol“): als einfacher Gegenstand anlegen
+    const name = displayName ?? String(uid).split("|")[0].replace(/(^|\s)\S/g, (m) => m.toUpperCase());
+    return [{ name, type: "loot", img: "icons/svg/item-bag.svg", system: { quantity: qty, type: { value: "gear" } } }];
+  }
   if (raw.packContents && depth < 2) {
     const out = [];
     for (const pc of raw.packContents) {
@@ -406,7 +410,11 @@ export async function assemble(app, d) {
   for (const scope of ["bg", "cls"]) {
     const rules = scope === "cls" ? clsRules : catalog.rulesSync(bg);
     for (const it of app.chosenEquipment(scope, rules)) {
-      if (it.kind === "item") gear.push(...await itemsFor(app, it.uid, it.qty));
+      if (it.kind === "item") {
+        const got = await itemsFor(app, it.uid, it.qty, 0, it.name && it.name.length <= 40 ? it.name : null);
+        if (it.name && it.name.length <= 40 && got.length === 1) got[0].name = it.name.replace(/^\w/, (x) => x.toUpperCase());
+        gear.push(...got);
+      }
       else if (it.kind === "pack") { const o = await packDoc(it.uuid); if (o) { o.system.quantity = it.qty || 1; gear.push(o); } }
       else if (it.kind === "special") gear.push({ name: it.name.replace(/\b\w/, (x) => x.toUpperCase()), type: "loot", img: "icons/svg/item-bag.svg", system: { quantity: it.qty, type: { value: "gear" } } });
       else if (it.kind === "equipmentType") for (const p of it.picks) {
