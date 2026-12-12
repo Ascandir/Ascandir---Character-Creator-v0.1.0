@@ -79,6 +79,40 @@ Hooks.once("ready", () => {
   };
 });
 
+// Fremde „Stufenaufstieg“-Knöpfe im Kopf des Charakterbogens (z. B. von anderen Modulen neben den Erfahrungspunkten)
+// abfangen: Klick in der Capture-Phase → unser Aufstieg statt des fremden Dialogs.
+const LEVEL_BTN_RE = /level[-_ ]?up|levelup|stufenaufstieg|aufsteigen|advance/i;
+function isForeignLevelButton(btn, sheetEl) {
+  if (!btn || btn.closest(".ascandir-cc")) return false;
+  if (!btn.closest(".sheet-header, header.sheet-header, .window-content > header, .sheet-header-buttons, .xp-label, .header-details") && !btn.closest("[class*='xp']")) return false;
+  const action = btn.dataset?.action ?? "";
+  if (/^(rest|toggleInspiration|ascandirLevelUp)$/.test(action)) return false;
+  const text = [action, btn.className, btn.dataset?.tooltip, btn.getAttribute?.("aria-label"), btn.title, btn.querySelector("i")?.className].filter(Boolean).join(" ");
+  if (LEVEL_BTN_RE.test(text)) return true;
+  // Pfeil-nach-oben-Symbol direkt bei den Erfahrungspunkten
+  const icon = btn.querySelector("i")?.className ?? btn.className ?? "";
+  return /(circle-up|arrow-up|angles-up|circle-arrow-up|level-up)/.test(icon) && !!btn.closest("div")?.parentElement?.querySelector?.(".xp-label, .xp-bar");
+}
+
+document.addEventListener("click", (ev) => {
+  try {
+    const btn = ev.target?.closest?.("button, a, [data-action]");
+    if (!btn) return;
+    const sheetEl = btn.closest(".application.sheet.actor, .app.sheet.actor, .dnd5e2.sheet.actor, .sheet.actor");
+    if (!sheetEl) return;
+    const appId = sheetEl.id;
+    const app = foundry.applications?.instances?.get?.(appId) ?? Object.values(ui.windows ?? {}).find((w) => w.element?.[0]?.id === appId || w.id === appId);
+    const actor = app?.actor ?? app?.document;
+    if (!actor || !shouldReplace(actor)) return;
+    if (!isForeignLevelButton(btn, sheetEl)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const classes = actor.items.filter((i) => i.type === "class");
+    console.log(`${ID} | Fremder Aufstiegs-Knopf abgefangen → Ascandir-Aufstieg`, btn);
+    levelUp(actor, classes.length === 1 ? { classItemId: classes[0].id } : {});
+  } catch (e) { console.warn(`${ID} | Aufstiegs-Knopf`, e); }
+}, true);
+
 // Zusätzliche Absicherung über den dnd5e-Hook (falls ein anderes Modul render ersetzt)
 Hooks.on("dnd5e.preAdvancementManagerRender", (manager) => {
   const target = redirectTarget(manager);
