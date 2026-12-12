@@ -290,10 +290,10 @@ export class FiveTools {
     const get = (rel, fallback = {}) => this.data(rel).catch((e) => { console.warn(e); return fallback; });
 
     step("Rassen, Hintergründe & Talente …", 0.08);
-    const [races, raceFluff, backgrounds, bgFluff, feats, optfeat, itemsBase, items, classIndex, spellIndex, spellSources, classFluffIndex] = await Promise.all([
+    const [races, raceFluff, backgrounds, bgFluff, feats, optfeat, itemsBase, items, classIndex, spellIndex, spellSources, classFluffIndex, itemFluff] = await Promise.all([
       get("data/races.json"), get("data/fluff-races.json"), get("data/backgrounds.json"), get("data/fluff-backgrounds.json"),
       get("data/feats.json"), get("data/optionalfeatures.json"), get("data/items-base.json"), get("data/items.json"),
-      get("data/class/index.json"), get("data/spells/index.json"), get("data/spells/sources.json"), get("data/class/fluff-index.json")
+      get("data/class/index.json"), get("data/spells/index.json"), get("data/spells/sources.json"), get("data/class/fluff-index.json"), get("data/fluff-items.json")
     ]);
 
     step("Klassen …", 0.35);
@@ -308,7 +308,7 @@ export class FiveTools {
       feat: [...(feats.feat ?? [])], optionalfeature: [...(optfeat.optionalfeature ?? [])],
       class: [], subclass: [], classFeature: [], subclassFeature: [],
       spell: [], baseitem: [...(itemsBase.baseitem ?? [])], item: [...(items.item ?? [])],
-      itemProperty: itemsBase.itemProperty ?? [], itemMastery: itemsBase.itemMastery ?? [],
+      itemProperty: itemsBase.itemProperty ?? [], itemMastery: itemsBase.itemMastery ?? [], itemFluff: [...(itemFluff.itemFluff ?? [])],
       spellSources: spellSources ?? {}, classFluffIndex: classFluffIndex ?? {}
     };
     for (const cf of classFiles) for (const k of ["class", "subclass", "classFeature", "subclassFeature"]) db[k].push(...(cf[k] ?? []));

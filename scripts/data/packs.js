@@ -26,7 +26,7 @@ export async function loadPackEntries(packIds = [], { progress = () => {}, forSh
     progress(`Kompendium „${pack.title}“ …`, i / Math.max(1, packIds.length));
     let index;
     try {
-      index = await pack.getIndex({ fields: ["system.identifier", "system.classIdentifier", "system.type", "system.level", "system.school", "system.price", "system.rarity", "system.prerequisites", "system.description.value", "system.weight", "system.quantity"] });
+      index = await pack.getIndex({ fields: ["system.identifier", "system.classIdentifier", "system.type", "system.level", "system.school", "system.price", "system.rarity", "system.prerequisites", "system.description.value", "system.weight", "system.quantity", "system.armor.value", "system.armor.dex", "system.strength", "system.properties", "system.damage.base", "system.damage.versatile", "system.range", "system.mastery"] });
     } catch (e) { console.warn(e); continue; }
     for (const e of index) {
       let kind = null;
@@ -51,7 +51,9 @@ export async function loadPackEntries(packIds = [], { progress = () => {}, forSh
         levelReq: e.system?.prerequisites?.level ?? 0,
         itemType: t, price: Math.round((Number(price.value) || 0) * (PRICE_TO_CP[price.denomination ?? "gp"] ?? 100)),
         weight: e.system?.weight?.value ?? 0, rarity: e.system?.rarity ?? "",
-        summary: String(e.system?.description?.value ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)
+        summary: String(e.system?.description?.value ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140),
+        descHtml: forShop ? String(e.system?.description?.value ?? "") : "",
+        sys: forShop ? { typeValue: e.system?.type?.value ?? null, baseItem: e.system?.type?.baseItem ?? null, armor: e.system?.armor ?? null, strength: e.system?.strength ?? null, properties: [...(e.system?.properties ?? [])], damage: e.system?.damage ?? null, range: e.system?.range ?? null, mastery: e.system?.mastery ?? null } : null
       });
     }
   }

@@ -1,6 +1,7 @@
 /**
  * Einstellungen des Spielleiters (ein eigenes Fenster mit Reitern).
  */
+import { tr, translateDom, notify, confirmDialog, cycleLang, langButton } from "./i18n.js";
 import { ID, DEFAULTS, getConfig, setConfig } from "./config.js";
 import { getFiveTools, clearCache } from "./data/loader.js";
 import { GROUPS } from "./data/sources.js";
@@ -21,11 +22,12 @@ export function applyTheme(el) {
 export function registerSettings() {
   game.settings.register(ID, "config", { scope: "world", config: false, type: Object, default: foundry.utils.deepClone(DEFAULTS), onChange: () => clearCache() });
   game.settings.register(ID, "theme", { scope: "client", config: false, type: String, default: "auto" });
+  game.settings.register(ID, "uiLang", { scope: "client", config: false, type: String, default: "auto" });
   game.settings.register(ID, "playerSourceFilter", { scope: "client", config: false, type: Array, default: [] });
   game.settings.registerMenu(ID, "configMenu", {
-    name: "Charaktercreator einrichten",
-    label: "Einrichten",
-    hint: "Quellen (5e.tools, Partnered, Kompendien), Würfelregeln, Bonustalent und Laden für den Charaktercreator festlegen.",
+    name: tr("Charaktercreator einrichten"),
+    label: tr("Einrichten"),
+    hint: tr("Quellen (5e.tools, Partnered, Kompendien), Würfelregeln, Bonustalent und Laden für den Charaktercreator festlegen."),
     icon: "fa-solid fa-hat-wizard",
     type: CreatorSettings,
     restricted: true
@@ -49,7 +51,8 @@ export class CreatorSettings extends ApplicationV2 {
       srcPreset: CreatorSettings.#onPreset,
       reloadData: CreatorSettings.#onReload,
       checkAll: CreatorSettings.#onCheckAll,
-      theme: CreatorSettings.#onTheme
+      theme: CreatorSettings.#onTheme,
+      lang: CreatorSettings.#onLang
     }
   };
 
@@ -102,10 +105,13 @@ export class CreatorSettings extends ApplicationV2 {
         <section class="${this.tab === "shop" ? "" : "hidden"}">${this.#shopTab()}</section>
         <section class="${this.tab === "advanced" ? "" : "hidden"}">${this.#advancedTab()}</section>
       </div>
-      <footer class="cc-set-foot"><button type="button" class="cc-btn small" data-action="theme"><i class="fa-solid fa-circle-half-stroke"></i> Design: ${{ auto: "automatisch", light: "hell", dark: "dunkel" }[game.settings.get(ID, "theme")] ?? "automatisch"}</button><span class="cc-hint">Diese Einstellungen gelten für alle Spieler. Spieler können im Creator nur innerhalb der hier freigegebenen Quellen filtern.</span>
+      <footer class="cc-set-foot">${langButton("small")}<button type="button" class="cc-btn small" data-action="theme"><i class="fa-solid fa-circle-half-stroke"></i> Design: ${{ auto: "automatisch", light: "hell", dark: "dunkel" }[game.settings.get(ID, "theme")] ?? "automatisch"}</button><span class="cc-hint">Diese Einstellungen gelten für alle Spieler. Spieler können im Creator nur innerhalb der hier freigegebenen Quellen filtern.</span>
         <button type="submit" class="cc-btn primary"><i class="fa-solid fa-floppy-disk"></i> Speichern</button></footer>`;
+    translateDom(el);
     return el;
   }
+
+  get title() { return tr(super.title); }
 
   _onRender(ctx, opts) {
     super._onRender?.(ctx, opts);
@@ -319,6 +325,13 @@ export class CreatorSettings extends ApplicationV2 {
     await this.render();
   }
 
+  static async #onLang() {
+    this.#collect();
+    await cycleLang();
+    await this.render();
+    try { this.window.title.textContent = this.title; } catch (e) { /* egal */ }
+  }
+
   static async #onTheme() {
     this.#collect();
     const order = ["auto", "light", "dark"];
@@ -338,6 +351,6 @@ export class CreatorSettings extends ApplicationV2 {
     this.#collect();
     await setConfig(this.cfg);
     clearCache();
-    ui.notifications.info("Charaktercreator: Einstellungen gespeichert.");
+    notify.info("Charaktercreator: Einstellungen gespeichert.");
   }
 }

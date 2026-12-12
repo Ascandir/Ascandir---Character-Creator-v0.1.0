@@ -1,9 +1,10 @@
 /**
  * Das Charaktererstellungs-Fenster.
  */
+import { tr, translateDom, notify, confirmDialog, cycleLang, langButton } from "../i18n.js";
 import { ID, getConfig } from "../config.js";
 import { getFiveTools } from "../data/loader.js";
-import { Catalog, SHOP_CATEGORIES, shopCategory, dedupeByName } from "../data/content.js";
+import { Catalog, SHOP_CATEGORIES, SUBTYPE_LABEL, SUBTYPE_ORDER, itemSubtypePack, shopCategory, dedupeByName } from "../data/content.js";
 import { loadPackEntries } from "../data/packs.js";
 import { renderEntries, esc, stripTags, excerpt } from "../render.js";
 import {
@@ -95,6 +96,7 @@ export class CharacterCreator extends ApplicationV2 {
       prepare: CharacterCreator.#onPrepare,
       cart: CharacterCreator.#onCart,
       shopCat: CharacterCreator.#onShopCat,
+      shopSub: CharacterCreator.#onShopSub,
       asiMode: CharacterCreator.#onAsiMode,
       asiPoint: CharacterCreator.#onAsiPoint,
       create: CharacterCreator.#onCreate,
@@ -106,6 +108,7 @@ export class CharacterCreator extends ApplicationV2 {
       luPick: CharacterCreator.#onLuPick,
       luHp: CharacterCreator.#onLuHp,
       theme: CharacterCreator.#onTheme,
+      lang: CharacterCreator.#onLang,
       swap: CharacterCreator.#onSwap
     }
   };
@@ -124,6 +127,7 @@ export class CharacterCreator extends ApplicationV2 {
     this.showSources = false;
     this.disabledSources = new Set(game.settings.get(ID, "playerSourceFilter") ?? []);
     this.shopCat = "all";
+    this.shopSub = "all";
     this.spellTab = {};
     this.loading = null;
     this.catalog = null;
@@ -156,7 +160,7 @@ export class CharacterCreator extends ApplicationV2 {
       if (["pack", "both"].includes(this.cfg.shopMode) && this.cfg.shopPacks.length) shopPack = await loadPackEntries(this.cfg.shopPacks, { progress, forShop: true });
       this.ft = ft;
       this.catalog = new Catalog(ft, packEntries, { sources: new Set(this.cfg.sources), brewSources: ft?.db?.brewSources ?? new Set() });
-      this.shopPackItems = shopPack.map((e) => ({ ...e, category: packShopCategory(e) }));
+      this.shopPackItems = shopPack.map((e) => ({ ...e, category: packShopCategory(e), subtype: itemSubtypePack(e) }));
       this.shop5et = ["5et", "both"].includes(this.cfg.shopMode) ? this.catalog.shopItems5et({ maxRarity: this.cfg.shopMaxRarity }) : [];
       this.loading = null;
     } catch (e) {
@@ -232,7 +236,15 @@ export class CharacterCreator extends ApplicationV2 {
     });
   }
 
+  get title() { return tr(super.title); }
+
   async _renderHTML(ctx, options) {
+    const el = await this.#renderHTMLSafe(ctx, options);
+    try { translateDom(el); } catch (e) { console.warn(`${ID} | i18n`, e); }
+    return el;
+  }
+
+  async #renderHTMLSafe(ctx, options) {
     if (!ctx.fatal) {
       try { return await this.#renderHTMLInner(ctx, options); }
       catch (e) { console.error(`${ID} |`, e); ctx = { fatal: e }; }
@@ -286,6 +298,7 @@ export class CharacterCreator extends ApplicationV2 {
         <div class="cc-rail-foot">
           ${this.mode === "levelup" ? "" : `<button type="button" class="cc-btn ghost small cc-restart" data-action="restart"><i class="fa-solid fa-arrow-rotate-left"></i> Neu beginnen</button>`}
           ${this.#themeButton()}
+          ${langButton("ghost small cc-theme-toggle")}
         </div>
       </aside>
       <section class="cc-main">
@@ -310,7 +323,9 @@ export class CharacterCreator extends ApplicationV2 {
     const top = sc?.scrollTop ?? 0;
     const sameStep = this._lastStep === this.step;
     const focused = document.activeElement?.matches?.("[data-search]") ? document.activeElement.selectionStart : null;
+    const lists = new Map([...content.querySelectorAll("[data-list]")].map((el) => [el.dataset.list, el.scrollTop]));
     content.replaceChildren(result);
+    if (sameStep) for (const el of content.querySelectorAll("[data-list]")) { const t = lists.get(el.dataset.list); if (t) el.scrollTop = t; }
     const sc2 = content.querySelector(".cc-scroll");
     if (sc2 && sameStep) sc2.scrollTop = top;
     this._lastStep = this.step;
@@ -321,6 +336,12 @@ export class CharacterCreator extends ApplicationV2 {
     const t = game.settings.get(ID, "theme") ?? "auto";
     const [icon, label] = { auto: ["fa-circle-half-stroke", "Design: automatisch"], light: ["fa-sun", "Design: hell"], dark: ["fa-moon", "Design: dunkel"] }[t] ?? ["fa-circle-half-stroke", "Design: automatisch"];
     return `<button type="button" class="cc-btn ghost small cc-theme-toggle" data-action="theme" title="Zwischen automatisch, hell und dunkel wechseln"><i class="fa-solid ${icon}"></i> ${label}</button>`;
+  }
+
+  static async #onLang() {
+    await cycleLang();
+    await this.render({ window: { title: this.title } });
+    try { this.window.title.textContent = this.title; } catch (e) { /* egal */ }
   }
 
   static async #onTheme() {
@@ -599,7 +620,8 @@ export class CharacterCreator extends ApplicationV2 {
     feats = this.#filtered(feats);
     // Doppelte Namen (Legacy + 2024) beide zeigen, 2024 zuerst
     feats.sort((a, b) => a.name.localeCompare(b.name) || (a.legacy ? 1 : 0) - (b.legacy ? 1 : 0));
-    const taken = new Map(d.feats.filter((f) => !f.key.startsWith(ch.id)).map((f) => [lc(f.ent.name), f.label]));
+    const own = ch.id.replace(/:pick$/, "");
+    const taken = new Map(d.feats.filter((f) => !f.key.startsWith(own)).map((f) => [lc(f.ent.name), f.label]));
     if (this.mode === "levelup") for (const n of this.lu.featNames) if (!taken.has(n)) taken.set(n, "schon vorhanden");
     const rows = feats.map((f) => {
       const on = selected.includes(f.uid);
@@ -622,7 +644,7 @@ export class CharacterCreator extends ApplicationV2 {
     const sub = selected.map((uid, j) => this.#featSubChoices(d, `${ch.id}:${j}`)).join("");
     return `<div class="cc-choice cc-searchable">${choiceHead(ch.label, selected.length, ch.count, hint)}
       ${searchBox && feats.length > 10 ? `<div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Talent suchen …" value="${esc(this.search)}"></div>` : ""}
-      <div class="cc-picklist">${rows || '<em class="cc-muted">Keine passenden Talente in den freigegebenen Quellen.</em>'}</div>${sub}</div>`;
+      <div class="cc-picklist" data-list="${esc(ch.id)}">${rows || '<em class="cc-muted">Keine passenden Talente in den freigegebenen Quellen.</em>'}</div>${sub}</div>`;
   }
 
   #featSubChoices(d, key) {
@@ -654,7 +676,7 @@ export class CharacterCreator extends ApplicationV2 {
     }).join("");
     return `<div class="cc-choice cc-searchable">${choiceHead(ch.label, selected.length, ch.count)}
       ${list.length > 10 ? `<div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Suchen …" value="${esc(this.search)}"></div>` : ""}
-      <div class="cc-picklist">${rows || '<em class="cc-muted">Keine Optionen in den freigegebenen Quellen.</em>'}</div></div>`;
+      <div class="cc-picklist" data-list="${esc(ch.id)}">${rows || '<em class="cc-muted">Keine Optionen in den freigegebenen Quellen.</em>'}</div></div>`;
   }
 
   #optionPicker(ch, { selected }) {
@@ -669,7 +691,7 @@ export class CharacterCreator extends ApplicationV2 {
         <button type="button" class="cc-info-btn" data-action="showMore" data-key="${esc(`${ch.id}|${v}`)}"><i class="fa-solid ${open ? "fa-chevron-up" : "fa-circle-info"}"></i></button>
         ${open ? `<div class="cc-pick-body">${this.catalog.html(o.entries)}</div>` : ""}</div>`;
     }).join("");
-    return `<div class="cc-choice">${choiceHead(ch.label, selected.length, ch.count)}<div class="cc-picklist">${rows}</div></div>`;
+    return `<div class="cc-choice">${choiceHead(ch.label, selected.length, ch.count)}<div class="cc-picklist" data-list="${esc(ch.id)}">${rows}</div></div>`;
   }
 
   #itemChoicePicker(ch, { selected }) {
@@ -681,7 +703,7 @@ export class CharacterCreator extends ApplicationV2 {
         <i class="${on ? "fa-solid fa-circle-check" : "fa-regular fa-circle"}"></i><span class="cc-pick-name">${esc(name)}</span></button>
         <a class="cc-info-btn content-link" data-uuid="${esc(uuid)}" data-link title="Öffnen"><i class="fa-solid fa-up-right-from-square"></i></a></div>`;
     }).join("");
-    return `<div class="cc-choice">${choiceHead(ch.label, selected.length, ch.count)}<div class="cc-picklist">${rows}</div></div>`;
+    return `<div class="cc-choice">${choiceHead(ch.label, selected.length, ch.count)}<div class="cc-picklist" data-list="${esc(ch.id)}">${rows}</div></div>`;
   }
 
   #asiPicker(ch, d) {
@@ -1081,12 +1103,12 @@ export class CharacterCreator extends ApplicationV2 {
     <div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div>`;
     if (tab === "c" && cs.cantrips) {
       const full = st.cantrips.length >= cs.cantrips;
-      html += `<div class="cc-picklist cc-searchable">${cantrips.map((s) => this.#spellRow(s, { on: st.cantrips.includes(s.uid), disabled: full && !st.cantrips.includes(s.uid), action: "spell", block: "cls", sub: "cantrips" })).join("") || '<em class="cc-muted">Keine Zaubertricks gefunden.</em>'}</div>`;
+      html += `<div class="cc-picklist cc-searchable" data-list="cls-c">${cantrips.map((s) => this.#spellRow(s, { on: st.cantrips.includes(s.uid), disabled: full && !st.cantrips.includes(s.uid), action: "spell", block: "cls", sub: "cantrips" })).join("") || '<em class="cc-muted">Keine Zaubertricks gefunden.</em>'}</div>`;
     } else if (spellCap) {
       const full = st.spells.length >= spellCap;
       const pFull = st.prepared.length >= (cs.prepared ?? 0);
       let lastLv = null;
-      html += `<div class="cc-picklist cc-searchable">`;
+      html += `<div class="cc-picklist cc-searchable" data-list="cls-s">`;
       for (const s of leveled) {
         if (s.level !== lastLv) { html += `<div class="cc-lvhead">Grad ${s.level}</div>`; lastLv = s.level; }
         const on = st.spells.includes(s.uid);
@@ -1117,7 +1139,7 @@ export class CharacterCreator extends ApplicationV2 {
       const from = c.filter.classes ? ` aus der Liste: ${c.filter.classes.map(titleCase).join(", ")}` : "";
       html += `<div class="cc-choice cc-searchable">${choiceHead(`${c.count}× ${what}${from}`, sel.length, c.count)}
         ${list.length > 12 ? `<div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div>` : ""}
-        <div class="cc-picklist">${list.map((s) => this.#spellRow(s, { on: sel.includes(s.uid), disabled: full && !sel.includes(s.uid), action: "spell", block: key, sub: String(c.count) })).join("") || '<em class="cc-muted">Keine passenden Zauber in den freigegebenen Quellen.</em>'}</div></div>`;
+        <div class="cc-picklist" data-list="${esc(key)}">${list.map((s) => this.#spellRow(s, { on: sel.includes(s.uid), disabled: full && !sel.includes(s.uid), action: "spell", block: key, sub: String(c.count) })).join("") || '<em class="cc-muted">Keine passenden Zauber in den freigegebenen Quellen.</em>'}</div></div>`;
     });
     return html + `</section>`;
   }
@@ -1145,6 +1167,21 @@ export class CharacterCreator extends ApplicationV2 {
   #chosenEquipment(scope, rules) { return chosenEquipment(this.cstate, scope, rules); }
 
 
+  /** Kurzinfo in der Ladenzeile (RK bzw. Schaden). */
+  #itemQuick(i) {
+    if (i.origin === "5et") {
+      const r = i.raw;
+      if (r.ac != null) return `<i class="fa-solid fa-shield"></i> ${String(r.type).startsWith("S|") || r.type === "S" ? "+" : ""}${r.ac}`;
+      if (r.dmg1) return `<i class="fa-solid fa-burst"></i> ${esc(r.dmg1)}`;
+      return "";
+    }
+    const y = i.sys ?? {};
+    if (y.armor?.value) return `<i class="fa-solid fa-shield"></i> ${y.typeValue === "shield" ? "+" : ""}${y.armor.value}`;
+    const b = y.damage?.base;
+    if (b?.number && b?.denomination) return `<i class="fa-solid fa-burst"></i> ${b.number}d${b.denomination}`;
+    return "";
+  }
+
   #shopItem(uid) {
     return (this.shop5et ?? []).find((i) => i.uid === uid) ?? (this.shopPackItems ?? []).find((i) => i.uid === uid) ?? null;
   }
@@ -1153,20 +1190,27 @@ export class CharacterCreator extends ApplicationV2 {
     const items = this.#filtered([...(this.shop5et ?? []), ...(this.shopPackItems ?? [])]);
     const cats = Object.entries(SHOP_CATEGORIES);
     const cur = this.shopCat;
-    const shown = items.filter((i) => cur === "all" || i.category === cur).sort((a, b) => a.name.localeCompare(b.name));
+    const inCat = items.filter((i) => cur === "all" || i.category === cur);
+    const subs = cur === "all" ? [] : SUBTYPE_ORDER.filter((k) => inCat.some((i) => i.subtype === k));
+    const sub = subs.includes(this.shopSub) ? this.shopSub : "all";
+    const rank = (i) => { const r = SUBTYPE_ORDER.indexOf(i.subtype); return r < 0 ? 99 : r; };
+    const shown = inCat.filter((i) => sub === "all" || i.subtype === sub).sort((a, b) => (cur === "all" ? 0 : rank(a) - rank(b)) || a.name.localeCompare(b.name));
     const money = d.money;
     const cart = this.cstate.cart.map((c) => ({ ...c, item: this.#shopItem(c.uid) })).filter((c) => c.item);
     const rows = shown.map((i) => {
       const inCart = this.cstate.cart.find((c) => c.uid === i.uid)?.qty ?? 0;
       const tooExpensive = i.price > money.remaining;
       const open = this.more.has(`shop|${i.uid}`);
-      return `<div class="cc-shoprow" data-search="${esc(lc(i.name))}">
-        <button type="button" class="cc-info-btn" data-action="showMore" data-key="shop|${esc(i.uid)}"><i class="fa-solid ${open ? "fa-chevron-up" : "fa-circle-info"}"></i></button>
-        <span class="cc-shop-name">${esc(i.name)} ${sourceBadge(i)}</span>
+      const tag = i.subtype ? `<span class="cc-itag cc-itag-${esc(i.subtype)}">${esc(SUBTYPE_LABEL[i.subtype] ?? i.subtype)}</span>` : (cur === "all" && SHOP_CATEGORIES[i.category] ? `<span class="cc-itag">${esc(SHOP_CATEGORIES[i.category].label)}</span>` : "");
+      const quick = this.#itemQuick(i);
+      return `<div class="cc-shoprow ${open ? "open" : ""}" data-search="${esc(lc(i.name))}">
+        <button type="button" class="cc-info-btn" data-action="showMore" data-key="shop|${esc(i.uid)}" title="Details"><i class="fa-solid ${open ? "fa-chevron-up" : "fa-circle-info"}"></i></button>
+        <span class="cc-shop-name" data-action="showMore" data-key="shop|${esc(i.uid)}">${esc(i.name)} ${sourceBadge(i)} ${tag}</span>
+        <span class="cc-shop-quick">${quick}</span>
         <span class="cc-shop-weight">${i.weight ? `${i.weight} lb` : ""}</span>
         <span class="cc-shop-price">${formatCp(i.price)}</span>
         <button type="button" class="cc-btn small ${inCart ? "on" : ""}" data-action="cart" data-uid="${esc(i.uid)}" data-delta="1" ${tooExpensive ? "disabled title=\"Nicht genug Geld\"" : ""}><i class="fa-solid fa-cart-plus"></i>${inCart ? ` ${inCart}` : ""}</button>
-        ${open ? `<div class="cc-pick-body">${i.origin === "5et" ? this.catalog.html(i.raw.entries ?? []) || '<em class="cc-muted">Keine Beschreibung.</em>' : esc(i.summary ?? "")}</div>` : ""}
+        ${open ? `<div class="cc-pick-body cc-item-details">${this.catalog.itemDetailsHtml(i)}</div>` : ""}
       </div>`;
     }).join("");
     if (!this.cfg.shopMode || (!this.shop5et?.length && !this.shopPackItems?.length)) return `<p class="cc-muted">Der Spielleiter hat keinen Laden eingerichtet.</p>`;
@@ -1174,8 +1218,9 @@ export class CharacterCreator extends ApplicationV2 {
       <div class="cc-shop-main">
         <div class="cc-shopcats"><button type="button" class="${cur === "all" ? "on" : ""}" data-action="shopCat" data-cat="all">Alles</button>
           ${cats.map(([k, c]) => `<button type="button" class="${cur === k ? "on" : ""}" data-action="shopCat" data-cat="${k}"><i class="fa-solid ${c.icon}"></i> ${esc(c.label)}</button>`).join("")}</div>
+        ${subs.length > 1 ? `<div class="cc-shopcats cc-shopsubs"><button type="button" class="${sub === "all" ? "on" : ""}" data-action="shopSub" data-sub="all">Alle</button>${subs.map((k) => `<button type="button" class="${sub === k ? "on" : ""}" data-action="shopSub" data-sub="${k}">${esc(SUBTYPE_LABEL[k])}</button>`).join("")}</div>` : ""}
         ${sourceFilterBar(this, [...(this.shop5et ?? []), ...(this.shopPackItems ?? [])])}
-        <div class="cc-shoplist cc-searchable">${rows || '<em class="cc-muted">Nichts gefunden.</em>'}</div>
+        <div class="cc-shoplist cc-searchable" data-list="shop">${rows || '<em class="cc-muted">Nichts gefunden.</em>'}</div>
       </div>
       <aside class="cc-cart">
         <div class="cc-purse"><i class="fa-solid fa-coins"></i><div><span>Verfügbar</span><strong>${formatCp(money.remaining)}</strong><span class="cc-muted">Startgeld ${formatCp(money.start)}</span></div></div>
@@ -1297,7 +1342,7 @@ export class CharacterCreator extends ApplicationV2 {
     }
     const pop = document.createElement("div");
     pop.className = "cc-pop";
-    pop.innerHTML = `<header><strong>${esc(title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ""}<button type="button" class="cc-pop-close"><i class="fa-solid fa-xmark"></i></button></header><div class="cc-pop-body">${html}</div>`;
+    pop.innerHTML = `<header><strong>${esc(tr(title))}</strong>${sub ? `<span>${esc(tr(sub))}</span>` : ""}<button type="button" class="cc-pop-close"><i class="fa-solid fa-xmark"></i></button></header><div class="cc-pop-body">${html}</div>`;
     const root = this.element.querySelector(".cc-root") ?? this.element;
     root.append(pop);
     const r = root.getBoundingClientRect();
@@ -1323,9 +1368,9 @@ export class CharacterCreator extends ApplicationV2 {
     const d = ctx.d;
     if (!d) return;
     const msg = this.element.querySelector(".cc-nav-msg");
-    if (msg) msg.innerHTML = this.#navMsg(d);
+    if (msg) { msg.innerHTML = this.#navMsg(d); translateDom(msg); }
     const sheet = this.element.querySelector(".cc-sheet");
-    if (sheet) sheet.innerHTML = this.#renderMiniSheet(d);
+    if (sheet) { sheet.innerHTML = this.#renderMiniSheet(d); translateDom(sheet); }
   }
 
   #navMsg(d) {
@@ -1403,7 +1448,7 @@ export class CharacterCreator extends ApplicationV2 {
     const ctx = await this._prepareContext();
     const missing = (ctx.d?.problems ?? []).filter((p) => p.step === this.step && p.severity === "error");
     if (missing.length) {
-      const ok = await foundry.applications.api.DialogV2.confirm({
+      const ok = await confirmDialog({
         window: { title: "Noch nicht alles ausgewählt" },
         content: `<p>In diesem Schritt fehlt noch etwas:</p><ul>${missing.map((p) => `<li>${esc(p.text)}</li>`).join("")}</ul><p>Trotzdem weitergehen? Du kannst später zurückkommen.</p>`,
         yes: { label: "Trotzdem weiter" }, no: { label: "Hier bleiben", default: true }
@@ -1494,7 +1539,7 @@ export class CharacterCreator extends ApplicationV2 {
     const s = this.cstate.stats;
     if (this.cfg.rollAttempts && s.attempts >= this.cfg.rollAttempts) return;
     const formula = this.cfg.rollPlayerEdit ? (s.formula || this.cfg.rollFormula) : this.cfg.rollFormula;
-    if (!Roll.validate(formula)) return ui.notifications.warn(`„${formula}“ ist keine gültige Würfelformel.`);
+    if (!Roll.validate(formula)) return notify.warn(`„${formula}“ ist keine gültige Würfelformel.`);
     const rolls = [];
     for (let i = 0; i < (this.cfg.rollCount || 6); i++) rolls.push(await new Roll(formula).evaluate());
     s.rolls = rolls.map((r) => ({ total: r.total, dice: r.dice.flatMap((dd) => dd.results.map((x) => ({ result: x.result, active: x.active !== false && !x.discarded }))) }));
@@ -1507,7 +1552,7 @@ export class CharacterCreator extends ApplicationV2 {
       <div class="cc-chat-formula">${esc(formula)} × ${rolls.length}</div>
       <ol>${s.rolls.map((r) => `<li><span class="cc-chat-dice">${r.dice.map((x) => `<span class="${x.active ? "" : "drop"}">${x.result}</span>`).join("")}</span><strong>${r.total}</strong></li>`).join("")}</ol>
       <footer>Summe ${s.rolls.reduce((a, r) => a + r.total, 0)}</footer></div>`;
-    await ChatMessage.create({ speaker: { alias: name }, content, rolls, flags: { [ID]: { statRoll: true } }, sound: CONFIG.sounds?.dice });
+    await ChatMessage.create({ speaker: { alias: name }, content: tr(content), rolls, flags: { [ID]: { statRoll: true } }, sound: CONFIG.sounds?.dice });
     await this.#rerender();
   }
 
@@ -1589,14 +1634,15 @@ export class CharacterCreator extends ApplicationV2 {
     const cart = this.cstate.cart;
     const item = this.#shopItem(uid);
     let row = cart.find((c) => c.uid === uid);
-    if (delta > 0 && item && item.price > this.d.money.remaining) return ui.notifications.warn("Dafür reicht dein Geld nicht.");
+    if (delta > 0 && item && item.price > this.d.money.remaining) return notify.warn("Dafür reicht dein Geld nicht.");
     if (!row && delta > 0) cart.push(row = { uid, qty: 0 });
     if (row) row.qty += delta;
     this.cstate.cart = cart.filter((c) => c.qty > 0);
     await this.#rerender();
   }
 
-  static async #onShopCat(ev, target) { this.shopCat = target.dataset.cat; await this.render(); }
+  static async #onShopCat(ev, target) { this.shopCat = target.dataset.cat; this.shopSub = "all"; await this.render(); }
+  static async #onShopSub(ev, target) { this.shopSub = target.dataset.sub; await this.render(); }
 
   static async #onAsiMode(ev, target) {
     const id = target.dataset.choice;
@@ -1632,7 +1678,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   static async #onRestart() {
-    const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Neu beginnen?" }, content: "<p>Alle bisherigen Eingaben werden verworfen.</p>", yes: { label: "Ja, neu beginnen" }, no: { label: "Abbrechen", default: true } });
+    const ok = await confirmDialog({ window: { title: "Neu beginnen?" }, content: "<p>Alle bisherigen Eingaben werden verworfen.</p>", yes: { label: "Ja, neu beginnen" }, no: { label: "Abbrechen", default: true } });
     if (!ok) return;
     this.cstate = newState(this.#stateSettings());
     this.step = "name";
@@ -1648,10 +1694,10 @@ export class CharacterCreator extends ApplicationV2 {
     this.#syncInputs();
     const d = (await this._prepareContext()).d ?? this.d;
     const errors = d.problems.filter((p) => p.severity === "error");
-    if (!this.cstate.name.trim()) { ui.notifications.warn("Bitte gib deinem Charakter zuerst einen Namen."); this.#go("name"); return this.render(); }
-    if (!this.cstate.cls.uid) { ui.notifications.warn("Bitte wähle zuerst eine Klasse."); this.#go("class"); return this.render(); }
+    if (!this.cstate.name.trim()) { notify.warn("Bitte gib deinem Charakter zuerst einen Namen."); this.#go("name"); return this.render(); }
+    if (!this.cstate.cls.uid) { notify.warn("Bitte wähle zuerst eine Klasse."); this.#go("class"); return this.render(); }
     if (errors.length) {
-      const ok = await foundry.applications.api.DialogV2.confirm({
+      const ok = await confirmDialog({
         window: { title: "Offene Punkte" },
         content: `<p>Es sind noch ${errors.length} Punkte offen:</p><ul>${errors.map((p) => `<li>${esc(p.text)}</li>`).join("")}</ul><p>Trotzdem erstellen? Fehlendes kannst du später im Charakterbogen ergänzen.</p>`,
         yes: { label: "Trotzdem erstellen" }, no: { label: "Zurück", default: true }
@@ -1664,7 +1710,7 @@ export class CharacterCreator extends ApplicationV2 {
       const actor = await buildCharacter(this, d);
       if (actor) {
         await game.user.unsetFlag(ID, "draft");
-        ui.notifications.info(`${actor.name} wurde erstellt!`);
+        notify.info(`${actor.name} wurde erstellt!`);
         this.cstate = newState(this.#stateSettings());
         this.step = "name";
         await this.close();
@@ -1672,7 +1718,7 @@ export class CharacterCreator extends ApplicationV2 {
       }
     } catch (e) {
       console.error(e);
-      ui.notifications.error(`Der Charakter konnte nicht erstellt werden: ${e.message}`);
+      notify.error(`Der Charakter konnte nicht erstellt werden: ${e.message}`);
       if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fa-solid fa-feather-pointed"></i> Charakter erstellen`; }
     }
   }
@@ -1878,7 +1924,7 @@ export class CharacterCreator extends ApplicationV2 {
       html += `<label class="cc-field inline"><span>Vergessen:</span><select data-change="swapOut" data-kind="${kind}"><option value="">– nichts tauschen –</option>${options}</select></label>`;
       if (out) {
         const list = avail.filter((sp) => (cantrip ? sp.level === 0 : sp.level > 0)).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
-        html += `<p class="cc-hint">Stattdessen lernen:</p><div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div><div class="cc-picklist">`;
+        html += `<p class="cc-hint">Stattdessen lernen:</p><div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div><div class="cc-picklist" data-list="swap-${kind}">`;
         let lastLv = null;
         for (const sp of list) {
           if (!cantrip && sp.level !== lastLv) { html += `<div class="cc-lvhead">Grad ${sp.level}</div>`; lastLv = sp.level; }
@@ -1940,11 +1986,11 @@ export class CharacterCreator extends ApplicationV2 {
 
   async #finishLevelUp() {
     const d = this.d;
-    if (!this.lu.target) { ui.notifications.warn("Wähle zuerst eine Klasse."); this.#go("lu-class"); return this.render(); }
-    if (this.lu.hp.value == null) { ui.notifications.warn("Lege zuerst die Trefferpunkte fest."); this.#go("lu-hp"); return this.render(); }
+    if (!this.lu.target) { notify.warn("Wähle zuerst eine Klasse."); this.#go("lu-class"); return this.render(); }
+    if (this.lu.hp.value == null) { notify.warn("Lege zuerst die Trefferpunkte fest."); this.#go("lu-hp"); return this.render(); }
     const errors = d.problems.filter((p) => p.severity === "error");
     if (errors.length) {
-      const ok = await foundry.applications.api.DialogV2.confirm({
+      const ok = await confirmDialog({
         window: { title: "Offene Punkte" },
         content: `<p>Es sind noch ${errors.length} Punkte offen:</p><ul>${errors.map((p) => `<li>${esc(p.text)}</li>`).join("")}</ul><p>Trotzdem aufsteigen?</p>`,
         yes: { label: "Trotzdem aufsteigen" }, no: { label: "Zurück", default: true }
@@ -1955,13 +2001,13 @@ export class CharacterCreator extends ApplicationV2 {
     if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Wird angewendet …`; }
     try {
       await applyLevelUp(this, d);
-      ui.notifications.info(`${this.actor.name} ist jetzt Stufe ${this.cstate.startLevel}!`);
+      notify.info(`${this.actor.name} ist jetzt Stufe ${this.cstate.startLevel}!`);
       CharacterCreator.forgetLevelUp(this.actor.id);
       await this.close();
       this.actor.sheet?.render(true);
     } catch (e) {
       console.error(e);
-      ui.notifications.error(`Der Aufstieg konnte nicht angewendet werden: ${e.message}`);
+      notify.error(`Der Aufstieg konnte nicht angewendet werden: ${e.message}`);
       if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fa-solid fa-arrow-up-right-dots"></i> Aufstieg abschließen`; }
     }
   }
@@ -1974,7 +2020,7 @@ export class CharacterCreator extends ApplicationV2 {
 /** Fehler sichtbar machen (Foundry schreibt sie sonst nur in die Konsole). */
 function reportError(e) {
   console.error(`${ID} |`, e);
-  ui.notifications?.error(`Charaktercreator: ${e?.message ?? e}`, { permanent: true });
+  notify.error(`Charaktercreator: ${e?.message ?? e}`, { permanent: true });
 }
 
 function titleCase(s) { return String(s ?? "").split(" ").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" "); }

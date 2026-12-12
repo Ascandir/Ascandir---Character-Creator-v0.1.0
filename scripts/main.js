@@ -2,6 +2,7 @@
  * Ascandir - DnD5e Character Creator
  * Schritt-für-Schritt-Charaktererstellung für dnd5e mit Inhalten von 5e.tools und aus Kompendien.
  */
+import { tr, translateDom, notify, confirmDialog, cycleLang, langButton } from "./i18n.js";
 import { ID, getConfig } from "./config.js";
 import { registerSettings, CreatorSettings } from "./settings.js";
 import { CharacterCreator } from "./app/creator.js";
@@ -14,15 +15,15 @@ function canLevelUp(actor) {
 }
 
 function levelUp(actor) {
-  if (!canLevelUp(actor)) return ui.notifications.warn("Du darfst diesen Charakter nicht aufsteigen lassen.");
+  if (!canLevelUp(actor)) return notify.warn("Du darfst diesen Charakter nicht aufsteigen lassen.");
   try { return CharacterCreator.levelUp(actor); }
-  catch (e) { console.error(`${ID} |`, e); ui.notifications.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
+  catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
 
 function open() {
-  if (!canUse()) return ui.notifications.warn("Der Spielleiter hat den Charaktercreator für Spieler deaktiviert.");
+  if (!canUse()) return notify.warn("Der Spielleiter hat den Charaktercreator für Spieler deaktiviert.");
   try { return CharacterCreator.open(); }
-  catch (e) { console.error(`${ID} |`, e); ui.notifications.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
+  catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
 
 Hooks.once("init", () => {
@@ -43,7 +44,7 @@ Hooks.on("renderActorDirectory", (app, html) => {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "ascandir-cc-open";
-  btn.innerHTML = `<i class="fa-solid fa-hat-wizard"></i> Charakter erstellen`;
+  btn.innerHTML = `<i class="fa-solid fa-hat-wizard"></i> ${tr("Charakter erstellen")}`;
   btn.addEventListener("click", (ev) => { ev.preventDefault(); open(); });
   const target = root.querySelector(".header-actions") ?? root.querySelector(".directory-header") ?? root;
   target.append(btn);
@@ -55,13 +56,13 @@ Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
   if (!canLevelUp(actor)) return;
   if (controls.some((c) => c.action === "ascandirLevelUp")) return;
   if (app.options?.actions && !app.options.actions.ascandirLevelUp) app.options.actions.ascandirLevelUp = () => levelUp(actor);
-  controls.push({ action: "ascandirLevelUp", icon: "fa-solid fa-arrow-up-right-dots", label: "Stufenaufstieg", onClick: () => levelUp(actor) });
+  controls.push({ action: "ascandirLevelUp", icon: "fa-solid fa-arrow-up-right-dots", label: tr("Stufenaufstieg"), onClick: () => levelUp(actor) });
 });
 
 /** Rechtsklick in der Akteursliste. */
 Hooks.on("getActorContextOptions", (app, options) => {
   options.push({
-    name: "Stufenaufstieg",
+    name: tr("Stufenaufstieg"),
     icon: '<i class="fa-solid fa-arrow-up-right-dots"></i>',
     condition: (li) => canLevelUp(game.actors.get((li instanceof HTMLElement ? li : li[0])?.dataset?.entryId)),
     callback: (li) => levelUp(game.actors.get((li instanceof HTMLElement ? li : li[0])?.dataset?.entryId))
@@ -71,10 +72,10 @@ Hooks.on("getActorContextOptions", (app, options) => {
 /** Ascandir Manager: Knöpfe registrieren. */
 Hooks.on("ascandirManager.register", (manager) => {
   manager.registerTools(ID, [
-    { name: "open", title: "Charakter erstellen", icon: "fa-solid fa-hat-wizard", onClick: () => open() },
-    { name: "levelup", title: "Stufenaufstieg (gewählter Token oder eigener Charakter)", icon: "fa-solid fa-arrow-up-right-dots", onClick: () => {
+    { name: "open", title: tr("Charakter erstellen"), icon: "fa-solid fa-hat-wizard", onClick: () => open() },
+    { name: "levelup", title: tr("Stufenaufstieg (gewählter Token oder eigener Charakter)"), icon: "fa-solid fa-arrow-up-right-dots", onClick: () => {
       const actor = canvas?.tokens?.controlled?.[0]?.actor ?? game.user.character;
-      if (!actor) return ui.notifications.warn("Wähle einen Token aus oder weise dir einen Charakter zu.");
+      if (!actor) return notify.warn("Wähle einen Token aus oder weise dir einen Charakter zu.");
       levelUp(actor);
     } }
   ]);

@@ -1,10 +1,11 @@
 /**
  * Baut aus dem Creator-Zustand einen dnd5e-Charakter (Actor + Items).
  */
+import { tr, translateDom, notify, confirmDialog, cycleLang, langButton } from "./i18n.js";
 import { ID } from "./config.js";
 import { renderEntries, stripTags } from "./render.js";
 import {
-  ABILITIES, SCHOOLS, DAMAGE_TYPES, SIZE, cpToCurrency, toolKey, TOOLS, DND5E_PROGRESSION, resolveAdditionalSpells
+  ABILITIES, SCHOOLS, DAMAGE_TYPES, SIZE, cpToCurrency, toolKey, TOOLS, DND5E_PROGRESSION, resolveAdditionalSpells, SKILL_BY_KEY
 } from "./rules.js";
 
 const lc = (s) => String(s ?? "").toLowerCase();
@@ -73,12 +74,147 @@ function sourceField(catalog, ent) {
   return { book: name, page: ent.raw?.page ? String(ent.raw.page) : "", custom: "", license: "" };
 }
 
-function featureItem(catalog, { name, entries, htmlText, type = "class", subtype = "", requirements = "", source }) {
+function featureItem(catalog, { name, entries, htmlText, type = "class", subtype = "", requirements = "", source, origin = null, level = null }) {
   return {
     name: stripTags(name), type: "feat", img: "icons/svg/book.svg",
     system: { description: { value: htmlText ?? html(catalog, entries) }, type: { value: type, subtype }, requirements, source: source ?? {} },
-    flags: { [ID]: { generated: true } }
+    flags: { [ID]: { generated: true, origin: origin ?? (type === "race" || type === "background" ? type : "class"), level } }
   };
+}
+
+const ORIGIN_OF_KEY = { race: "race", bg: "background", cls: "class", sub: "subclass" };
+const originOfKey = (key) => ORIGIN_OF_KEY[String(key ?? "").split(":")[0]] ?? null;
+const markOrigin = (item, origin, level = null) => {
+  if (item && origin && !item.flags?.[ID]?.origin) foundry.utils.setProperty(item, `flags.${ID}.origin`, origin);
+  if (item && level != null && item.flags?.[ID]?.level == null) foundry.utils.setProperty(item, `flags.${ID}.level`, level);
+  return item;
+};
+
+/* -------------------------------------------- */
+/*  Symbole & Gruppierung im Charakterbogen     */
+/* -------------------------------------------- */
+
+let iconData = null;
+async function icons() {
+  if (iconData) return iconData;
+  try { iconData = await (await fetch(`modules/${ID}/data/icons.json`)).json(); }
+  catch (e) { iconData = { class: {}, subclass: {}, feature: {}, race: {}, background: {}, feat: {}, word: {}, fallback: {} }; }
+  return iconData;
+}
+
+const isGenericImg = (img) => !img || /^icons\/svg\//.test(img) || /mystery-man/.test(img);
+const cleanName = (n) => lc(n).replace(/\s*\(.*?\)\s*/g, " ").replace(/^(fighting style|eldritch invocation|metamagic|maneuver|feature):\s*/, "").trim();
+
+/** Passendes Symbol für ein Item suchen: eigene Kompendien → dnd5e-Symbole → Stichwort → Elternteil. */
+async function pickIcon(cfg, item, parentImg) {
+  const ic = await icons();
+  const n = cleanName(item.name);
+  const packImg = await packImgFor(cfg, item.type, item.name);
+  if (packImg) return packImg;
+  const t = item.type;
+  if (t === "class") return ic.class[n] ?? ic.fallback[n] ?? ic.fallback.class;
+  if (t === "subclass") return ic.subclass[n] ?? parentImg ?? ic.fallback.class;
+  if (t === "race") return ic.race[n] ?? ic.race[n.split(" ").pop()] ?? ic.race[n.split(" ")[0]] ?? ic.fallback.race;
+  if (t === "background") return ic.background[n] ?? ic.fallback.background;
+  if (t === "feat") {
+    const direct = ic.feature[n] ?? ic.feat[n] ?? ic.feature[lc(item.name)] ?? ic.feat[lc(item.name)];
+    if (direct) return direct;
+    for (const w of n.match(/[a-z]+/g) ?? []) if (w.length > 3 && ic.word[w]) return ic.word[w];
+    return parentImg ?? ic.fallback.feature;
+  }
+  if (t === "spell") return ic.spell?.[n] ?? ic.spell?.[lc(item.name)] ?? null;
+  const base = n.replace(/\s*\[.*?\]\s*/g, " ").trim();
+  return ic.item?.[base] ?? ic.item?.[base.replace(/s$/, "")] ?? ic.item?.[`${base}s`] ?? ic.item?.[base.replace(/\s*\(.*$/, "")] ?? null;
+}
+
+let imgIndex = null;
+async function packImgFor(cfg, type, name) {
+  if (!imgIndex) {
+    imgIndex = new Map();
+    for (const pack of game.packs.filter((p) => p.documentName === "Item")) {
+      try {
+        const idx = await pack.getIndex();
+        for (const e of idx) if (e.img && !isGenericImg(e.img)) { const k = `${e.type}|${lc(e.name)}`; if (!imgIndex.has(k)) imgIndex.set(k, e.img); }
+      } catch (err) { /* nicht lesbar */ }
+    }
+  }
+  return imgIndex.get(`${type}|${lc(name)}`) ?? imgIndex.get(`${type}|${cleanName(name)}`) ?? null;
+}
+
+/** RK-Berechnung, die bestimmte Merkmale aktivieren (als Effekt, damit es auch bei Mehrklassen passt). */
+const AC_CALC = [
+  [/^unarmored defense$/i, /monk|mönch/i, "unarmoredMonk"],
+  [/^unarmored defense$/i, /barbarian|barbar/i, "unarmoredBarb"],
+  [/^draconic resilience$/i, null, "draconic"]
+];
+function addRuleEffects(it, parent) {
+  if (it.effects?.length || it.flags?.[ID]?.generated !== true) return;
+  const ctx = `${parent?.name ?? ""} ${it.system?.requirements ?? ""}`;
+  const hit = AC_CALC.find(([n, p]) => n.test(cleanName(it.name)) && (!p || p.test(ctx)));
+  if (!hit) return;
+  it.effects = [{
+    _id: rid(), name: it.name, img: it.img, transfer: true, disabled: false,
+    changes: [{ key: "system.attributes.ac.calc", mode: globalThis.CONST?.ACTIVE_EFFECT_MODES?.OVERRIDE ?? 5, value: hit[2], priority: 20 }]
+  }];
+}
+
+/**
+ * Feste IDs vergeben, Symbole setzen und Merkmale ihrer Klasse/Spezies/Hintergrund zuordnen
+ * (dnd5e gruppiert Merkmale über flags.dnd5e.advancementOrigin = "<Eltern-ID>.<Advancement-ID>").
+ * parents: vorhandene Eltern-Items auf dem Akteur (für den Stufenaufstieg).
+ * Rückgabe: { items, parentUpdates } – parentUpdates sind Advancement-Ergänzungen für bereits vorhandene Items.
+ */
+async function finalizeItems(cfg, items, parents = {}) {
+  for (const it of items) if (!it._id) it._id = rid();
+  const byType = (t) => items.find((i) => i.type === t);
+  const P = {
+    race: byType("race") ?? parents.race ?? null,
+    background: byType("background") ?? parents.background ?? null,
+    class: byType("class") ?? parents.class ?? null,
+    subclass: byType("subclass") ?? parents.subclass ?? null
+  };
+  // Symbole der Eltern zuerst
+  for (const t of ["class", "subclass", "race", "background"]) {
+    const it = byType(t);
+    if (it && isGenericImg(it.img)) it.img = (await pickIcon(cfg, it, t === "subclass" ? P.class?.img : null)) ?? it.img;
+  }
+  const grants = new Map(); // parentId -> Map(level -> advancement)
+  const newAdv = new Map();
+  for (const it of items) {
+    if (["class", "subclass", "race", "background"].includes(it.type)) continue;
+    const origin = it.flags?.[ID]?.origin;
+    const parent = origin ? P[origin] ?? (origin === "subclass" ? P.class : null) : null;
+    if (isGenericImg(it.img)) it.img = (await pickIcon(cfg, it, parent?.img)) ?? it.img;
+    if (it.type === "feat") addRuleEffects(it, parent);
+    if (!parent || it.type !== "feat" || it.flags?.dnd5e?.advancementOrigin) continue;
+    const pid = parent._id ?? parent.id;
+    const level = Math.max(origin === "race" || origin === "background" ? 0 : 1, Number(it.flags?.[ID]?.level ?? (origin === "race" || origin === "background" ? 0 : 1)));
+    if (!grants.has(pid)) grants.set(pid, new Map());
+    const lv = grants.get(pid);
+    if (!lv.has(level)) {
+      const adv = { _id: rid(), type: "ItemGrant", level, title: "Merkmale", configuration: { items: [], optional: false, spell: null }, value: { added: {} } };
+      lv.set(level, adv);
+      if (!newAdv.has(pid)) newAdv.set(pid, []);
+      newAdv.get(pid).push(adv);
+    }
+    const adv = lv.get(level);
+    adv.value.added[it._id] = it._stats?.compendiumSource ?? "";
+    foundry.utils.setProperty(it, "flags.dnd5e.advancementOrigin", `${pid}.${adv._id}`);
+  }
+  const parentUpdates = [];
+  for (const [pid, advs] of newAdv) {
+    const inList = items.find((i) => i._id === pid);
+    if (inList) {
+      const cur = Array.isArray(inList.system?.advancement) ? inList.system.advancement : Object.values(inList.system?.advancement ?? {});
+      inList.system ??= {};
+      inList.system.advancement = [...cur, ...advs];
+    } else {
+      const doc = Object.values(parents).find((p) => p && (p.id ?? p._id) === pid);
+      const cur = doc?.toObject ? doc.toObject().system.advancement ?? [] : [];
+      parentUpdates.push({ _id: pid, "system.advancement": [...(Array.isArray(cur) ? cur : Object.values(cur)), ...advs] });
+    }
+  }
+  return { items, parentUpdates };
 }
 
 const FEAT_SUBTYPE = { O: "origin", G: "general", FS: "fightingStyle", "FS:P": "fightingStyle", "FS:R": "fightingStyle", EB: "epicBoon" };
@@ -321,7 +457,7 @@ export async function assemble(app, d) {
     if (race.origin === "pack") {
       const o = await packDoc(race.uuid);
       if (o) items.push(o);
-      for (const f of rr.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(fo); }
+      for (const f of rr.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(markOrigin(fo, "race")); }
     } else {
       const name = sub ? `${race.name} (${sub.displayName})` : race.name;
       items.push({
@@ -336,7 +472,7 @@ export async function assemble(app, d) {
       });
       for (const t of rr.traits ?? []) {
         if (SKIP_TRAITS.has(lc(t.name))) continue;
-        items.push(featureItem(catalog, { name: t.name, entries: t.entries, type: "race", requirements: race.name, source: sourceField(catalog, race) }));
+        items.push(featureItem(catalog, { name: t.name, entries: t.entries, type: "race", requirements: race.name, source: sourceField(catalog, race), origin: "race" }));
       }
     }
   }
@@ -347,7 +483,7 @@ export async function assemble(app, d) {
     if (bg.origin === "pack") { const o = await packDoc(bg.uuid); if (o) items.push(o); }
     else {
       items.push({ name: bg.name, type: "background", img: bg.img ?? "icons/svg/book.svg", system: { description: { value: (br.fluffHtml ? `${br.fluffHtml}<hr>` : "") + html(catalog, bg.raw.entries) }, source: sourceField(catalog, bg), identifier: slug(bg.name) } });
-      for (const t of br.traits ?? []) if (/^feature/i.test(t.name)) items.push(featureItem(catalog, { name: t.name.replace(/^Feature:\s*/i, ""), entries: t.entries, type: "background", requirements: bg.name, source: sourceField(catalog, bg) }));
+      for (const t of br.traits ?? []) if (/^feature/i.test(t.name)) items.push(featureItem(catalog, { name: t.name.replace(/^Feature:\s*/i, ""), entries: t.entries, type: "background", requirements: bg.name, source: sourceField(catalog, bg), origin: "background" }));
     }
   }
 
@@ -365,7 +501,7 @@ export async function assemble(app, d) {
         o.system.advancement = adv;
         items.push(o);
       }
-      for (const f of clsRules.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(fo); }
+      for (const f of clsRules.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(markOrigin(fo, "class", f.level)); }
     } else {
       const r = cls.raw;
       const sc0 = clsRules.spellcasting;
@@ -383,7 +519,7 @@ export async function assemble(app, d) {
       for (const f of clsRules.features ?? []) {
         if (f.level > L || f.gainSubclass) continue;
         if (/^ability score improvement$/i.test(f.name)) continue;
-        items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${cls.name} ${f.level}`, source: sourceField(catalog, cls) }));
+        items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${cls.name} ${f.level}`, source: sourceField(catalog, cls), origin: "class", level: f.level }));
       }
     }
   }
@@ -391,11 +527,11 @@ export async function assemble(app, d) {
     const sr = catalog.rulesSync(sc);
     if (sc.origin === "pack") {
       const o = await packDoc(sc.uuid); if (o) items.push(o);
-      for (const f of sr.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(fo); }
+      for (const f of sr.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(markOrigin(fo, "subclass", f.level)); }
     } else {
       const ss = sr.spellcasting;
       items.push({ name: sc.name, type: "subclass", img: "icons/svg/aura.svg", system: { description: { value: sr.html }, source: sourceField(catalog, sc), identifier: slug(sc.name), classIdentifier: clsIdent, spellcasting: ss?.progression ? { progression: DND5E_PROGRESSION[ss.progression] ?? "none", ability: ss.ability ?? "" } : { progression: "none", ability: "" } } });
-      for (const f of sr.features ?? []) if (f.level <= L) items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${sc.name} ${f.level}`, source: sourceField(catalog, sc) }));
+      for (const f of sr.features ?? []) if (f.level <= L) items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${sc.name} ${f.level}`, source: sourceField(catalog, sc), origin: "subclass", level: f.level }));
     }
   }
 
@@ -443,7 +579,7 @@ export async function assemble(app, d) {
   const abilities = {};
   for (const a of ABILITIES) abilities[a] = { value: d.final[a] || 10, proficient: d.grants.save.has(a) ? 1 : 0 };
   const skills = {};
-  for (const k of Object.keys(CONFIG.DND5E.skills)) skills[k] = { value: d.grants.expertise.has(k) ? 2 : d.grants.skill.has(k) ? 1 : 0 };
+  for (const [k, cfgSkill] of Object.entries(CONFIG.DND5E.skills)) skills[k] = { value: d.grants.expertise.has(k) ? 2 : d.grants.skill.has(k) ? 1 : 0, ability: cfgSkill.ability ?? SKILL_BY_KEY[k]?.ability ?? "int" };
   const tools = {};
   for (const k of d.grants.tool.keys()) {
     if (String(k).startsWith("custom:")) continue;
@@ -456,6 +592,7 @@ export async function assemble(app, d) {
   const sizeKey = s.choices["race:size"]?.[0] ?? (raceC?.rules?.size ?? ["M"])[0];
   const rr = raceC?.rules;
   const img = s.img || race?.img || "icons/svg/mystery-man.svg";
+  await finalizeItems(cfg, items);
   const actor = {
     name: s.name.trim(), type: "character", img,
     system: {
@@ -497,14 +634,14 @@ async function choiceItems(app, d) {
         if (kind === "optfeature") {
           const raw = catalog.ft?.find("optionalfeature", ref, "PHB");
           const ent = raw ? { name: raw.name, raw, featureType: raw.featureType ?? [], source: raw.source, sourceName: catalog.ft.sources.info(raw.source).name } : null;
-          items.push(await optFeatureItem(app, ent, o));
+          items.push(markOrigin(await optFeatureItem(app, ent, o), originOfKey(c.key)));
         }
-        else items.push(featureItem(catalog, { name: o.name, entries: o.entries, type: "class", subtype: "", requirements: ch.label, source: {} }));
+        else items.push(featureItem(catalog, { name: o.name, entries: o.entries, type: "class", subtype: "", requirements: ch.label, source: {}, origin: originOfKey(c.key) }));
       }
     } else if (ch.type === "optfeature") {
-      for (const uid of vals) { const ent = catalog.get(uid); if (ent) items.push(await optFeatureItem(app, ent)); }
+      for (const uid of vals) { const ent = catalog.get(uid); if (ent) items.push(markOrigin(await optFeatureItem(app, ent), originOfKey(c.key))); }
     } else if (ch.type === "itemChoice") {
-      for (const uuid of vals) { const o = await packDoc(uuid); if (o) items.push(o); }
+      for (const uuid of vals) { const o = await packDoc(uuid); if (o) items.push(o.type === "feat" ? markOrigin(o, originOfKey(c.key)) : o); }
     }
   }
 
@@ -517,7 +654,7 @@ async function choiceItems(app, d) {
       const blk = s.choices[`${f.key}:spellblock`]?.[0];
       if (blk) data.name = `${data.name} (${blk.replace(/ Spells$/, "")})`;
     }
-    items.push(data);
+    items.push(markOrigin(data, originOfKey(f.key)));
   }
 
   return items;
@@ -585,9 +722,28 @@ export async function buildCharacter(app, d) {
 
 const pending = new Map();
 
+/**
+ * dnd5e merkt sich Spezies, Hintergrund und Startklasse über die Item-ID in system.details.
+ * Beim Anlegen zusammen mit dem Akteur wird das nicht automatisch gesetzt – daher hier nachtragen.
+ */
+async function linkDetails(actor) {
+  const upd = {};
+  const list = Array.from(actor.items ?? []);
+  const race = list.find((i) => i.type === "race");
+  const bg = list.find((i) => i.type === "background");
+  const cls = list.find((i) => i.type === "class");
+  const det = actor.system?.details ?? {};
+  const idOf = (v) => (typeof v === "string" ? v : v?.id ?? null);
+  if (race && idOf(det.race) !== race.id) upd["system.details.race"] = race.id;
+  if (bg && idOf(det.background) !== bg.id) upd["system.details.background"] = bg.id;
+  if (cls && !det.originalClass) upd["system.details.originalClass"] = cls.id;
+  if (Object.keys(upd).length) await actor.update(upd).catch((e) => console.warn("Ascandir CC | details", e));
+}
+
 async function createLocal(data, userId, assign = true) {
   if (userId !== game.user.id) data.ownership = { default: 0, [userId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
   const actor = await Actor.implementation.create(data);
+  if (actor) await linkDetails(actor);
   if (assign && actor) {
     const user = game.users.get(userId);
     if (user && !user.isGM && !user.character) await user.update({ character: actor.id }).catch(() => null);
@@ -602,7 +758,7 @@ export async function onSocket(msg) {
       const cfg = (await import("./config.js")).getConfig();
       const actor = await createLocal(msg.data, msg.userId, cfg.assignCharacter);
       game.socket.emit(`module.${ID}`, { action: "created", requestId: msg.requestId, userId: msg.userId, actorId: actor.id });
-      ui.notifications.info(`${game.users.get(msg.userId)?.name ?? "Ein Spieler"} hat den Charakter „${actor.name}“ erstellt.`);
+      notify.info(`${game.users.get(msg.userId)?.name ?? "Ein Spieler"} hat den Charakter „${actor.name}“ erstellt.`);
     } catch (e) {
       console.error(e);
       game.socket.emit(`module.${ID}`, { action: "created", requestId: msg.requestId, userId: msg.userId, error: e.message });
@@ -691,9 +847,10 @@ export async function applyLevelUp(app, d) {
 
   // --- Neue Fähigkeiten
   for (const f of d.features) {
-    if (f.uuid) { const o = await packDoc(f.uuid); if (o) items.push(o); continue; }
+    const fOrigin = f.from === cls.name ? "class" : "subclass";
+    if (f.uuid) { const o = await packDoc(f.uuid); if (o) items.push(markOrigin(o, fOrigin, f.level)); continue; }
     if (lu.featureNames.has(lc(f.name)) && /^(ability score improvement|subclass feature|.* feature)$/i.test(f.name)) continue;
-    items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${f.from} ${f.level}`, source: sourceField(catalog, f.from === cls.name ? cls : sc ?? cls) }));
+    items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${f.from} ${f.level}`, source: sourceField(catalog, f.from === cls.name ? cls : sc ?? cls), origin: fOrigin, level: f.level }));
   }
 
   // --- Wahlen, Talente, Zauber
@@ -733,15 +890,19 @@ export async function applyLevelUp(app, d) {
   upd["system.attributes.hp.value"] = (Number(sys.attributes?.hp?.value) || 0) + d.hpGain;
   await actor.update(upd);
   if (removeIds.length) await actor.deleteEmbeddedDocuments("Item", removeIds);
-  if (items.length) await actor.createEmbeddedDocuments("Item", items);
+  const clsItem = target.itemId ? actor.items.get(target.itemId) : null;
+  const subItem = actor.items.find((i) => i.type === "subclass" && (i.system?.classIdentifier === clsIdent));
+  const fin = await finalizeItems(app.cfg, items, { class: clsItem, subclass: subItem, race: actor.items.find((i) => i.type === "race"), background: actor.items.find((i) => i.type === "background") });
+  if (fin.parentUpdates.length) await actor.updateEmbeddedDocuments("Item", fin.parentUpdates).catch((e) => console.warn(`${ID} |`, e));
+  if (items.length) await actor.createEmbeddedDocuments("Item", items, { keepId: true });
 
   // --- Chat
   const classes = actor.items.filter((i) => i.type === "class").map((i) => `${i.name} ${i.system.levels}`).join(" / ");
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker?.({ actor }) ?? { alias: actor.name },
-    content: `<div class="ascandir-cc-chat"><header><i class="fa-solid fa-arrow-up-right-dots"></i> Stufenaufstieg!</header>
+    content: tr(`<div class="ascandir-cc-chat"><header><i class="fa-solid fa-arrow-up-right-dots"></i> Stufenaufstieg!</header>
       <p><strong>${actor.name}</strong> ist jetzt Stufe ${s.startLevel} (${classes}).</p>
-      <p>+${d.hpGain} Trefferpunkte${items.length ? ` · ${items.length} neue Einträge` : ""}</p></div>`
+      <p>+${d.hpGain} Trefferpunkte${items.length ? ` · ${items.length} neue Einträge` : ""}</p></div>`)
   });
   return actor;
 }

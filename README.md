@@ -48,3 +48,12 @@ https://github.com/Ascandir/Ascandir---Character-Creator-v0.1.0/releases/latest/
 ```
 
 Der Knopf **„Charakter erstellen“** erscheint oben in der Akteursliste.
+
+## Neu in 0.5.0
+
+- **Sprache Deutsch / Englisch:** Knopf „Sprache“ unten links im Creator und in den Einstellungen (automatisch = Foundry-Sprache).
+- **Laden:** Unterkategorien (leichte/mittlere/schwere Rüstung, Schild, einfache/Kriegswaffen …) als Abzeichen und Filter, RK bzw. Schaden direkt in der Zeile; Klick auf einen Gegenstand zeigt Werte, Eigenschaften, Waffenmeisterschaft und Beschreibung.
+- **Charakterbogen:** Spezies und Hintergrund werden richtig verknüpft, Merkmale erscheinen unter Klasse/Spezies/Hintergrund, Klassen, Merkmale, Gegenstände und Zauber bekommen passende Symbole (aus euren Kompendien oder den dnd5e-Symbolen).
+- **Ungerüstete Verteidigung** (Mönch/Barbar) und **Drakonische Widerstandskraft** setzen die RK-Berechnung automatisch.
+- Fertigkeiten nutzen wieder ihr richtiges Attribut.
+- Listen (Talente, Zauber, Laden) springen beim Anklicken nicht mehr nach oben.

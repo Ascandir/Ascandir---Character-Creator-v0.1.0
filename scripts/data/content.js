@@ -6,7 +6,7 @@ import { keyOf } from "./fivetools.js";
 import { renderEntries, excerpt, stripTags, esc } from "../render.js";
 import {
   parseProfs, parseMixedProfs, parseAbility, parseFeatGrants, parseStartingEquipment, goldFormula,
-  ARMOR_PROF, weaponProfKey, DAMAGE_TYPES, ABILITIES, abilityKey, featLevelReq, SKILLS, toolsOfCat,
+  ARMOR_PROF, weaponProfKey, DAMAGE_TYPES, DAMAGE_LABEL, ABILITIES, abilityKey, featLevelReq, SKILLS, toolsOfCat,
   standardLanguages, allLanguages, maxSpellLevel, evalPreparedFormula, SCHOOLS
 } from "../rules.js";
 import { packRules, packSpellList } from "./packs.js";
@@ -576,9 +576,67 @@ export class Catalog {
       const k = keyOf(it.name, it.source);
       if (seen.has(k)) continue;
       seen.add(k);
-      out.push({ uid: `5et:item:${k}`, kind: "item", origin: "5et", name: it.name, source: it.source, raw: it, price: it.value, category: shopCategory(it), weight: it.weight ?? 0, ...this.srcInfo(it.source) });
+      const st = itemSubtype5et(it);
+      out.push({ uid: `5et:item:${k}`, kind: "item", origin: "5et", name: it.name, source: it.source, raw: it, price: it.value, category: shopCategory(it), subtype: st, weight: it.weight ?? 0, ...this.srcInfo(it.source) });
     }
     return out;
+  }
+
+  /** Werte, Eigenschaften und Beschreibung eines Laden-Gegenstands als HTML. */
+  itemDetailsHtml(item) {
+    const rows = [];
+    const add = (label, value) => { if (value !== null && value !== undefined && value !== "") rows.push(`<div class="cc-istat"><span>${esc(label)}</span><strong>${value}</strong></div>`); };
+    const props = [];
+    let mastery = null;
+    let desc = "";
+    if (item.subtype) add("Art", esc(SUBTYPE_LABEL[item.subtype] ?? item.subtype));
+    if (item.origin === "5et") {
+      const r = item.raw;
+      if (r.ac != null) add("Rüstungsklasse", `${r.ac}${r.type?.startsWith?.("S") ? " (Bonus)" : ({ LA: " + GES-Mod.", MA: " + GES-Mod. (max. 2)" }[String(r.type).split("|")[0]] ?? "")}`);
+      if (r.strength) add("Stärke nötig", esc(r.strength));
+      if (r.stealth) add("Heimlichkeit", "Nachteil");
+      if (r.dmg1) add("Schaden", `${esc(r.dmg1)} ${esc(DAMAGE_LABEL[DAMAGE_TYPES[r.dmgType]] ?? r.dmgType ?? "")}${r.dmg2 ? ` (zweihändig ${esc(r.dmg2)})` : ""}`);
+      if (r.range) add("Reichweite", `${esc(r.range)} ft.`);
+      for (const pr of r.property ?? []) {
+        const ref = typeof pr === "string" ? pr : pr?.uid ?? "";
+        const [ab, src] = ref.split("|");
+        const def = (this.ft?.db?.itemProperty ?? []).find((x) => x.abbreviation === ab && (!src || x.source === src)) ?? (this.ft?.db?.itemProperty ?? []).find((x) => x.abbreviation === ab);
+        const name = def?.name ?? def?.entries?.[0]?.name ?? ab;
+        const body = def?.entries?.[0]?.entries ?? def?.entries ?? [];
+        props.push({ name, html: this.html(body) });
+      }
+      for (const m of r.mastery ?? []) {
+        const [name, src] = String(typeof m === "string" ? m : m?.uid ?? "").split("|");
+        const def = (this.ft?.db?.itemMastery ?? []).find((x) => lc(x.name) === lc(name) && (!src || x.source === src)) ?? (this.ft?.db?.itemMastery ?? []).find((x) => lc(x.name) === lc(name));
+        mastery = { name: def?.name ?? name, html: def ? this.html(def.entries ?? []) : "" };
+      }
+      desc = this.html(r.entries ?? []);
+      if (!desc) {
+        const fl = (this.ft?.db?.itemFluff ?? []).find((x) => x.name === r.name && x.source === r.source);
+        if (fl?.entries) desc = this.html(fl.entries);
+      }
+      const fl2 = (this.ft?.db?.itemFluff ?? []).find((x) => x.name === r.name && x.source === r.source);
+      const imgHref = fl2?.images?.[0]?.href;
+      if (imgHref) { const u = this.ft?.img?.(imgHref); if (u) desc = `<img class="cc-item-img" src="${esc(u)}" alt="" loading="lazy">${desc}`; }
+    } else {
+      const y = item.sys ?? {};
+      if (y.armor?.value) add("Rüstungsklasse", `${y.armor.value}${y.typeValue === "shield" ? " (Bonus)" : y.typeValue === "light" ? " + GES-Mod." : y.typeValue === "medium" ? ` + GES-Mod. (max. ${y.armor.dex ?? 2})` : ""}`);
+      if (y.strength) add("Stärke nötig", esc(y.strength));
+      if (y.properties?.includes("stealthDisadvantage")) add("Heimlichkeit", "Nachteil");
+      const b = y.damage?.base;
+      if (b?.number && b?.denomination) add("Schaden", `${b.number}d${b.denomination} ${esc(DAMAGE_LABEL[[...(b.types ?? [])][0]] ?? [...(b.types ?? [])][0] ?? "")}`);
+      if (y.range?.value) add("Reichweite", `${y.range.value}${y.range.long ? `/${y.range.long}` : ""} ft.`);
+      const PL = CONFIG?.DND5E?.itemProperties ?? {};
+      for (const p of y.properties ?? []) if (p !== "stealthDisadvantage") props.push({ name: PL[p]?.label ? game.i18n.localize(PL[p].label) : p, html: "" });
+      if (y.mastery) mastery = { name: CONFIG?.DND5E?.weaponMasteries?.[y.mastery]?.label ?? y.mastery, html: "" };
+      desc = item.descHtml || "";
+    }
+    if (item.weight) add("Gewicht", `${item.weight} lb`);
+    let html = rows.length ? `<div class="cc-istats">${rows.join("")}</div>` : "";
+    if (props.length) html += `<h4 class="cc-ihead">Eigenschaften</h4><div class="cc-iprops">${props.map((p) => `<div class="cc-iprop"><strong>${esc(p.name)}</strong>${p.html ? `<div>${p.html}</div>` : ""}</div>`).join("")}</div>`;
+    if (mastery) html += `<h4 class="cc-ihead">Waffenmeisterschaft</h4><div class="cc-iprop"><strong>${esc(mastery.name)}</strong>${mastery.html ? `<div>${mastery.html}</div>` : ""}</div>`;
+    if (desc) html += `<h4 class="cc-ihead">Beschreibung</h4><div class="cc-entries">${desc}</div>`;
+    return html || '<em class="cc-muted">Keine Beschreibung.</em>';
   }
 }
 
@@ -604,6 +662,46 @@ export function shopCategory(it) {
   if (it.packContents) return "pack";
   return "gear";
 }
+
+/** Unterart eines 5e.tools-Gegenstands (für Laden-Abzeichen und Filter). */
+export function itemSubtype5et(it) {
+  const t = String(it.type ?? "").split("|")[0];
+  if (t === "LA") return "light";
+  if (t === "MA") return "medium";
+  if (t === "HA") return "heavy";
+  if (t === "S") return "shield";
+  if (it.weapon || t === "M" || t === "R") {
+    const cat = it.weaponCategory === "martial" ? "martial" : "simple";
+    return `${cat}${t === "R" ? "R" : "M"}`;
+  }
+  if (t === "AT") return "artisan";
+  if (t === "INS") return "instrument";
+  if (t === "GS") return "gaming";
+  if (t === "P") return "potion";
+  if (t === "SC") return "scroll";
+  return null;
+}
+
+/** Unterart eines Kompendium-Gegenstands. */
+export function itemSubtypePack(e) {
+  const v = e.sys?.typeValue;
+  if (!v) return null;
+  if (["light", "medium", "heavy", "shield"].includes(v)) return v;
+  if (["simpleM", "simpleR", "martialM", "martialR"].includes(v)) return v;
+  if (v === "art") return "artisan";
+  if (v === "music") return "instrument";
+  if (v === "game") return "gaming";
+  if (v === "potion") return "potion";
+  if (v === "scroll") return "scroll";
+  return null;
+}
+
+export const SUBTYPE_LABEL = {
+  light: "Leichte Rüstung", medium: "Mittelschwere Rüstung", heavy: "Schwere Rüstung", shield: "Schild",
+  simpleM: "Einfache Nahkampfwaffe", simpleR: "Einfache Fernkampfwaffe", martialM: "Kriegswaffe (Nahkampf)", martialR: "Kriegswaffe (Fernkampf)",
+  artisan: "Handwerkszeug", instrument: "Musikinstrument", gaming: "Spielset", potion: "Trank", scroll: "Schriftrolle"
+};
+export const SUBTYPE_ORDER = Object.keys(SUBTYPE_LABEL);
 
 export const SHOP_CATEGORIES = {
   weapon: { label: "Waffen", icon: "fa-khanda" },
