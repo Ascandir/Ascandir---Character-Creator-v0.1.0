@@ -318,7 +318,9 @@ export function derive(state, catalog, settings) {
 
   // Proficiency-Register: type -> Map(key -> label der Herkunft)
   const grants = { skill: new Map(), tool: new Map(), language: new Map(), weapon: new Map(), armor: new Map(), save: new Map(), resist: new Map(), expertise: new Map(), mastery: new Map() };
-  const grant = (type, key, origin) => { if (!grants[type]) return; if (!grants[type].has(key)) grants[type].set(key, origin); };
+  const grantLog = [];
+  let curCh = null;
+  const grant = (type, key, origin) => { grantLog.push({ type, key, origin, ch: curCh }); if (!grants[type]) return; if (!grants[type].has(key)) grants[type].set(key, origin); };
   /** Vor dieser Wahl schon vergebene Proficiencies (für das Ausgrauen). */
   const takenBefore = {};
 
@@ -329,18 +331,20 @@ export function derive(state, catalog, settings) {
     for (const ch of c.choices) {
       const v = state.choices[ch.id];
       if (["skill", "tool", "language", "weapon", "resist", "mixed"].includes(ch.type)) {
-        takenBefore[ch.id] = {};
-        for (const t of ["skill", "tool", "language", "weapon", "resist"]) takenBefore[ch.id][t] = new Map(grants[t]);
+        takenBefore[ch.id] = null;
+        curCh = ch.id;
         for (const k of ch.fixedExtra ?? []) grant(ch.type, k, c.label);
         for (const x of (Array.isArray(v) ? v : [])) {
           if (ch.type === "mixed") { const [t, k] = x.split(":"); grant(t, k, c.label); } else grant(ch.type, x, c.label);
         }
       }
+      curCh = null;
       if (ch.type === "ability") applyAbility(bonus, v, ch.alts);
       if (ch.type === "asi" && v?.mode !== "feat") for (const [a, n] of Object.entries(v?.picks ?? {})) bonus[a] += Number(n) || 0;
     }
   }
   // Expertise und Meisterschaft (brauchen die vollständige Liste der Proficiencies)
+  Object.assign(takenBefore, takenFromLog(grantLog, Object.keys(takenBefore)));
   for (const c of contribs) for (const ch of c.choices) {
     if (ch.type === "expertise") for (const k of sel(state, ch.id)) grant("expertise", k, c.label);
     if (ch.type === "mastery") for (const k of sel(state, ch.id)) grant("mastery", k, c.label);
@@ -544,3 +548,18 @@ export function spellProblems(state, d) {
 }
 
 export { ABILITY_SHORT, ABILITY_LABEL, mod, profBonus };
+
+/**
+ * Für jede Wahl: was ist woanders schon vergeben (davor UND danach, fest oder gewählt) – ohne die eigene Auswahl.
+ * log: Einträge { type, key, origin, ch } aus allen Vergaben.
+ */
+export function takenFromLog(log, choiceIds) {
+  const out = {};
+  for (const id of choiceIds) {
+    const m = {};
+    for (const t of ["skill", "tool", "language", "weapon", "resist"]) m[t] = new Map();
+    for (const e of log) if (e.ch !== id && m[e.type] && !m[e.type].has(e.key)) m[e.type].set(e.key, e.origin);
+    out[id] = m;
+  }
+  return out;
+}

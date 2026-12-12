@@ -346,12 +346,27 @@ export class CharacterCreator extends ApplicationV2 {
     content.replaceChildren(result);
     if (sameStep) {
       const findPath = (path) => { let el = content; for (const i of path.split(".").filter((x) => x !== "")) { el = el?.children?.[Number(i)]; if (!el) return null; } return el; };
+      const targets = [];
       for (const sp of scrolled) {
         const el = (sp.list && content.querySelector(`[data-list="${CSS.escape(sp.list)}"]`)) || findPath(sp.path);
-        if (el && (sp.list || el.className === sp.cls)) { el.scrollTop = sp.top; el.scrollLeft = sp.left; }
+        if (el && (sp.list || el.className === sp.cls)) targets.push([el, sp.top, sp.left]);
       }
-      content.scrollTop = contentTop;
-      if (outer && outer !== content) outer.scrollTop = outerTop;
+      if (contentTop) targets.push([content, contentTop, 0]);
+      if (outer && outer !== content && outerTop) targets.push([outer, outerTop, 0]);
+      const apply = () => { for (const [el, t, l] of targets) { if (el.scrollTop < t) el.scrollTop = t; if (l && el.scrollLeft < l) el.scrollLeft = l; } };
+      apply();
+      // Bilder (Klassen-/Rassenbilder) haben direkt nach dem Neuaufbau oft noch keine Höhe → Position nachziehen, bis sie geladen sind.
+      if (targets.length) {
+        let userMoved = false;
+        const stop = () => { userMoved = true; };
+        content.addEventListener("wheel", stop, { once: true, passive: true });
+        content.addEventListener("pointerdown", stop, { once: true, passive: true });
+        const again = () => { if (!userMoved) apply(); };
+        requestAnimationFrame(again);
+        for (const img of content.querySelectorAll("img")) if (!img.complete) img.addEventListener("load", again, { once: true });
+        setTimeout(again, 150);
+        setTimeout(again, 500);
+      }
     }
     this._lastStep = this.step;
     if (focusIdx >= 0) {
@@ -1081,7 +1096,30 @@ export class CharacterCreator extends ApplicationV2 {
 
   /* ---------------- Zauber ---------------- */
 
+  /** Zauber, die der Charakter schon aus anderen Quellen hat (fest oder anderswo gewählt) – Name → [{ block, label }]. */
+  #collectOwnedSpells(d) {
+    const own = new Map();
+    const add = (name, block, label) => { if (!name) return; const k = lc(name); if (!own.has(k)) own.set(k, []); own.get(k).push({ block, label }); };
+    for (const b of d.blocks ?? []) {
+      for (const f of b.fixed ?? []) add(this.catalog.spellByRef(f.uid)?.name, `fixed:${b.id}`, b.label);
+      for (const f of b.always ?? []) add(this.catalog.spellByRef(f.uid)?.name, `fixed:${b.id}`, b.label);
+      if (b.kind === "class") {
+        const st = this.cstate.spells.cls ?? {};
+        for (const uid of [...(st.cantrips ?? []), ...(st.spells ?? [])]) add(this.catalog.get(uid)?.name, "cls", b.label);
+      } else (b.choices ?? []).forEach((c, ci) => { const key = `${b.id}:${ci}`; for (const uid of this.cstate.spells[key] ?? []) add(this.catalog.get(uid)?.name, key, b.label); });
+    }
+    if (this.mode === "levelup") for (const n of this.lu?.spellNames ?? []) add(n, "actor", this.actor?.name ?? "Charakter");
+    this._ownedSpells = own;
+  }
+
+  /** Woher ein Zauber schon kommt (ohne die eigene Liste). */
+  #ownedElsewhere(sp, block) {
+    const hits = (this._ownedSpells?.get(lc(sp.name)) ?? []).filter((h) => h.block !== block);
+    return hits.length ? [...new Set(hits.map((h) => h.label))].join(", ") : null;
+  }
+
   #stepSpells(d) {
+    this.#collectOwnedSpells(d);
     if (this.mode === "levelup") {
       const parts = d.blocks.map((b) => (b.kind === "class" ? this.#classSpellBlock(b, d) : this.#extraSpellBlock(b, d)));
       if (d.swap) parts.push(this.#swapBlock(d));
@@ -1149,10 +1187,13 @@ export class CharacterCreator extends ApplicationV2 {
 
   #spellRow(sp, { on, disabled, action, block, extra = "", sub = "" }) {
     const open = this.more.has(`sp|${block}|${sp.uid}`);
-    return `<div class="cc-pick ${on ? "on" : ""}" data-search="${esc(lc(sp.name))}">
-      <button type="button" class="cc-pick-main" data-action="${action}" data-block="${esc(block)}" data-uid="${esc(sp.uid)}" data-sub="${esc(sub)}" ${disabled ? "disabled" : ""}>
-        <i class="${on ? "fa-solid fa-circle-check" : "fa-regular fa-circle"}"></i>
-        <span class="cc-pick-name">${esc(sp.name)} ${sourceBadge(sp)}</span><span class="cc-pick-meta">${spellMeta(sp)}</span></button>
+    const ownedBy = block === "swap" ? null : this.#ownedElsewhere(sp, block);
+    const isOwned = !!ownedBy && !on;
+    const note = ownedBy ? `<span class="cc-spell-owned"><i class="fa-solid ${on ? "fa-triangle-exclamation" : "fa-check"}"></i> ${on ? "Doppelt – bereits durch" : "Bereits durch"} ${esc(ownedBy)}</span>` : "";
+    return `<div class="cc-pick ${on ? "on" : ""} ${isOwned ? "owned" : ""}" data-search="${esc(lc(sp.name))}">
+      <button type="button" class="cc-pick-main" data-action="${action}" data-block="${esc(block)}" data-uid="${esc(sp.uid)}" data-sub="${esc(sub)}" ${disabled || isOwned ? "disabled" : ""}>
+        <i class="${on ? "fa-solid fa-circle-check" : isOwned ? "fa-solid fa-check" : "fa-regular fa-circle"}"></i>
+        <span class="cc-pick-name">${esc(sp.name)} ${sourceBadge(sp)}${note}</span><span class="cc-pick-meta">${spellMeta(sp)}</span></button>
       ${extra}
       <button type="button" class="cc-info-btn" data-action="showMore" data-key="${esc(`sp|${block}|${sp.uid}`)}"><i class="fa-solid ${open ? "fa-chevron-up" : "fa-circle-info"}"></i></button>
       ${open ? `<div class="cc-pick-body">${this.#spellHtml(sp)}</div>` : ""}</div>`;

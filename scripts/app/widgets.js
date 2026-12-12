@@ -24,13 +24,14 @@ export function chips(ch, { selected = [], taken = null, options = null, labelFn
   const items = opts.map((v) => {
     const on = selected.includes(v);
     const takenBy = !on && taken?.get?.(v);
+    const dupBy = on && taken?.get?.(v);
     const extraDisabled = disabledFn?.(v);
     const dis = takenBy || extraDisabled || (!on && full && max > 1);
-    const title = takenBy ? `Bereits durch ${takenBy}` : (extraDisabled || "");
-    return `<button type="button" class="cc-chip ${on ? "on" : ""} ${takenBy ? "taken" : ""}" ${dis ? "disabled" : ""}
+    const title = takenBy ? `Bereits durch ${takenBy}` : dupBy ? `Doppelt – bereits durch ${dupBy}` : (extraDisabled || "");
+    return `<button type="button" class="cc-chip ${on ? "on" : ""} ${takenBy ? "taken" : ""} ${dupBy ? "dup" : ""}" ${dis ? "disabled" : ""}
       data-action="pick" data-choice="${esc(ch.id)}" data-value="${esc(v)}" data-max="${max}" title="${esc(title)}">
       ${takenBy ? '<i class="fa-solid fa-check"></i>' : on ? '<i class="fa-solid fa-circle-check"></i>' : '<i class="fa-regular fa-circle"></i>'}
-      ${esc(lab(v))}</button>`;
+      ${esc(lab(v))}${dupBy ? ' <i class="fa-solid fa-triangle-exclamation"></i>' : ""}</button>`;
   }).join("");
   return `<div class="cc-chips">${items || '<em class="cc-muted">Keine Optionen verfügbar.</em>'}</div>`;
 }

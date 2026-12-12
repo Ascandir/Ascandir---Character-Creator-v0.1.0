@@ -3,6 +3,7 @@
  * Liest den Actor ein, ordnet seine Klassen den Katalog-Einträgen zu und berechnet,
  * was auf der neuen Klassenstufe dazukommt.
  */
+import { takenFromLog } from "./state.js";
 import { keyOf } from "./data/fivetools.js";
 import { Catalog } from "./data/content.js";
 import { packCasting } from "./data/packs.js";
@@ -146,7 +147,9 @@ export function deriveLevelUp(app) {
   const base = { ...lu.scores };
   const bonus = Object.fromEntries(ABILITIES.map((a) => [a, 0]));
   const grants = Object.fromEntries(Object.entries(lu.grants).map(([k, m]) => [k, new Map(m)]));
-  const grant = (type, key, origin) => { if (grants[type] && !grants[type].has(key)) grants[type].set(key, origin); };
+  const grantLog = [];
+  let curCh = null;
+  const grant = (type, key, origin) => { grantLog.push({ type, key, origin, ch: curCh }); if (grants[type] && !grants[type].has(key)) grants[type].set(key, origin); };
   const contribs = [];
   const features = [];
 
@@ -214,16 +217,18 @@ export function deriveLevelUp(app) {
     for (const ch of c.choices) {
       const v = state.choices[ch.id];
       if (["skill", "tool", "language", "weapon", "resist", "mixed"].includes(ch.type)) {
-        takenBefore[ch.id] = {};
-        for (const t of ["skill", "tool", "language", "weapon", "resist"]) takenBefore[ch.id][t] = new Map(grants[t]);
+        takenBefore[ch.id] = null;
+        curCh = ch.id;
         for (const x of (Array.isArray(v) ? v : [])) {
           if (ch.type === "mixed") { const [t, k] = x.split(":"); grant(t, k, c.label); } else grant(ch.type, x, c.label);
         }
       }
+      curCh = null;
       if (ch.type === "ability") applyAbility(bonus, v, ch.alts);
       if (ch.type === "asi" && v?.mode !== "feat") for (const [a, n] of Object.entries(v?.picks ?? {})) bonus[a] += Number(n) || 0;
     }
   }
+  Object.assign(takenBefore, takenFromLog(grantLog, Object.keys(takenBefore)));
   for (const c of contribs) for (const ch of c.choices) {
     if (ch.type === "expertise") for (const k of sel(state, ch.id)) grant("expertise", k, c.label);
     if (ch.type === "mastery") for (const k of sel(state, ch.id)) grant("mastery", k, c.label);

@@ -596,3 +596,6 @@ body.theme-dark .ascandir-cc:not(.cc-light):not(.theme-light) .cc-fluff::after {
 .ascandir-cc .cc-schools button.cc-school-I:not(.on) { border-color: #7e57c288; }
 .ascandir-cc .cc-schools button.cc-school-N:not(.on) { border-color: #45455588; }
 .ascandir-cc .cc-schools button.cc-school-T:not(.on) { border-color: #2e8b7a88; }
+.ascandir-cc .cc-chip.dup { outline: 2px solid var(--cc-warn); outline-offset: -2px; }
+.cc-spell-owned { font-size: .78em; font-weight: 600; color: var(--cc-warn); margin-left: 6px; }
+.cc-pick.owned { opacity: .7; }

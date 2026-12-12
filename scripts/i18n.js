@@ -81,6 +81,7 @@ const PATTERNS = [
   ["Voraussetzung: {x}", "Prerequisite: {x}"],
   ["Voraussetzung nicht erfüllt: {x}", "Prerequisite not met: {x}"],
   ["bereits: {x}", "already: {x}"],
+  ["Doppelt – bereits durch {x}", "Duplicate – already from {x}"],
   ["Bereits durch {x}", "Already from {x}"],
   ["mit {x}", "with {x}"],
   ["von {x}", "of {x}"],
