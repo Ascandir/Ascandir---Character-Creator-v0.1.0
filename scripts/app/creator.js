@@ -54,17 +54,21 @@ export class CharacterCreator extends ApplicationV2 {
       this.#levelUps.set(actor.id, app);
     }
     if (classItemId) app.preselectClass = classItemId;
-    app.render({ force: true }).catch((e) => reportError(e));
-    app.bringToFront?.();
+    CharacterCreator.#show(app);
     return app;
+  }
+
+  /** Fenster öffnen bzw. nach vorne holen – nach vorne erst, wenn es wirklich im DOM ist (sonst Fehler „reading 'style'“). */
+  static #show(app) {
+    if (app.rendered && app.element) { try { app.bringToFront?.(); } catch (e) { /* egal */ } return; }
+    app.render({ force: true }).catch((e) => reportError(e));
   }
 
   static forgetLevelUp(actorId) { this.#levelUps.delete(actorId); }
 
   static open() {
     this.#instance ??= new CharacterCreator();
-    this.#instance.render({ force: true }).catch((e) => reportError(e));
-    this.#instance.bringToFront?.();
+    CharacterCreator.#show(this.#instance);
     return this.#instance;
   }
 
