@@ -200,6 +200,7 @@ export class CreatorSettings extends ApplicationV2 {
       </div>
       <h2 class="cc-h2"><i class="fa-solid fa-arrow-up-right-dots"></i> Stufenaufstieg</h2>
       ${this.#check("allowLevelUp", "Spieler dürfen ihre Charaktere selbst aufsteigen lassen", c.allowLevelUp, "Knopf „Stufenaufstieg“ im Charakterbogen (⋮-Menü) und im Rechtsklick-Menü der Akteursliste.")}
+      ${this.#check("replaceSheetLevelUp", "Stufenaufstieg im dnd5e-Charakterbogen durch diesen Aufstieg ersetzen", c.replaceSheetLevelUp, "Wer im normalen Bogen die Stufe einer Klasse erhöht, bekommt stattdessen dieses Aufstiegsfenster (mit der Klasse schon ausgewählt). Neue Klassen per Drag & Drop und Stufen-Senken bleiben wie gewohnt.")}
       ${this.#check("allowMulticlass", "Mehrklassen erlauben", c.allowMulticlass)}
       ${this.#check("mcPrereq", "Mehrklassen-Voraussetzungen prüfen (z. B. STÄ 13)", c.mcPrereq)}
       <p class="cc-hint">Trefferpunkte beim Aufstieg – Spieler wählen zwischen den erlaubten Varianten:</p>
@@ -275,6 +276,7 @@ export class CreatorSettings extends ApplicationV2 {
     c.hpMode = str("hpMode");
     c.bonusFeat = bool("bonusFeat");
     c.allowLevelUp = bool("allowLevelUp");
+    c.replaceSheetLevelUp = bool("replaceSheetLevelUp");
     c.allowMulticlass = bool("allowMulticlass");
     c.mcPrereq = bool("mcPrereq");
     c.luHp = { max: mb("lu_max", c.luHp?.max ?? true), avg: mb("lu_avg", c.luHp?.avg ?? true), roll: mb("lu_roll", c.luHp?.roll ?? true) };

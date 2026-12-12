@@ -139,7 +139,10 @@ export function contributors(state, catalog, settings) {
       if ((merged.size ?? []).length > 1) c.choices.push({ id: "race:size", type: "size", label: "Größe", count: 1, from: merged.size });
       if (merged.lineages?.length) c.choices.push({ id: "race:lineage", type: "lineage", label: "Abstammung / Erbe", count: 1, from: merged.lineages });
       else if ((merged.addSpells ?? []).length > 1) c.choices.push({ id: "race:spellblock", type: "spellblock", label: "Zauber-Variante", count: 1, from: merged.addSpells.map(blockLabel) });
-      if (merged.ability?.length && !(settings.originAsiFromBackground && merged.edition === "one")) c.choices.push({ id: "race:ability", type: "ability", label: "Attributswerterhöhung", alts: merged.ability });
+      // 2024-Regeln: Gibt der Hintergrund Attributswerterhöhungen, entfallen die der Rasse (auch bei älteren Rassen).
+      const bgAsi = !!(bgEnt && catalog.rulesSync(bgEnt)?.ability?.length);
+      if (merged.ability?.length && bgAsi) c.asiDropped = true;
+      else if (merged.ability?.length) c.choices.push({ id: "race:ability", type: "ability", label: "Attributswerterhöhung", alts: merged.ability });
       pushProfChoices(c, merged, L);
       merged.resist?.choices?.forEach((ch, i) => c.choices.push({ id: `race:resist:${i}`, type: "resist", label: "Resistenz", count: ch.count, from: ch.from }));
       (merged.itemChoices ?? []).forEach((ic) => pushItemChoice(c, ic, L));

@@ -82,6 +82,14 @@ function featureItem(catalog, { name, entries, htmlText, type = "class", subtype
   };
 }
 
+/** Zauberattribut der (ersten) zaubernden Klasse/Unterklasse – dnd5e markiert damit das Haupt-Zauberwirken. */
+function primaryCastingAbility(items) {
+  const casters = items.filter((i) => ["class", "subclass"].includes(i.type ?? i?.type))
+    .map((i) => (i.system ?? {}).spellcasting ?? {})
+    .filter((sc) => sc.ability && sc.progression && sc.progression !== "none");
+  return casters[0]?.ability ?? null;
+}
+
 const ORIGIN_OF_KEY = { race: "race", bg: "background", cls: "class", sub: "subclass" };
 const originOfKey = (key) => ORIGIN_OF_KEY[String(key ?? "").split(":")[0]] ?? null;
 const markOrigin = (item, origin, level = null) => {
@@ -593,12 +601,14 @@ export async function assemble(app, d) {
   const rr = raceC?.rules;
   const img = s.img || race?.img || "icons/svg/mystery-man.svg";
   await finalizeItems(cfg, items);
+  const castAbility = primaryCastingAbility(items);
   const actor = {
     name: s.name.trim(), type: "character", img,
     system: {
       abilities, skills, tools,
       attributes: {
         hp: { value: d.hp || 1, temp: 0, tempmax: 0 },
+        ...(castAbility ? { spellcasting: castAbility } : {}),
         movement: { speeds: Object.fromEntries(Object.entries(rr?.speed ?? { walk: 30 }).map(([k, v]) => [k, String(v)])), units: "ft" },
         senses: { ranges: rr?.darkvision ? { darkvision: rr.darkvision } : {}, units: "ft" }
       },
@@ -806,7 +816,7 @@ export async function applyLevelUp(app, d) {
     hpA.value[N] = hpRaw;
     const update = { "system.levels": N };
     update["system.advancement"] = isArr ? adv : Object.fromEntries(adv.map((a) => [a._id, a]));
-    await item.update(update);
+    await item.update(update, { ascandirLevelUp: true });
   } else {
     clsIdent = cls.origin === "pack" ? cls.identifier : slug(cls.name);
     if (cls.origin === "pack") {
@@ -895,6 +905,10 @@ export async function applyLevelUp(app, d) {
   const fin = await finalizeItems(app.cfg, items, { class: clsItem, subclass: subItem, race: actor.items.find((i) => i.type === "race"), background: actor.items.find((i) => i.type === "background") });
   if (fin.parentUpdates.length) await actor.updateEmbeddedDocuments("Item", fin.parentUpdates).catch((e) => console.warn(`${ID} |`, e));
   if (items.length) await actor.createEmbeddedDocuments("Item", items, { keepId: true });
+  if (!actor.system?.attributes?.spellcasting) {
+    const ab = primaryCastingAbility(Array.from(actor.items ?? []).map((i) => ({ type: i.type, system: i.system })));
+    if (ab) await actor.update({ "system.attributes.spellcasting": ab }).catch(() => {});
+  }
 
   // --- Chat
   const classes = actor.items.filter((i) => i.type === "class").map((i) => `${i.name} ${i.system.levels}`).join(" / ");

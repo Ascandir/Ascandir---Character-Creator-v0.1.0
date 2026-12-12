@@ -23,6 +23,7 @@ export const DEFAULTS = {
   hpMode: "avg",
   luHp: { max: true, avg: true, roll: true },
   allowLevelUp: true,
+  replaceSheetLevelUp: false,
   allowMulticlass: true,
   mcPrereq: true,
   shopMode: "5et",

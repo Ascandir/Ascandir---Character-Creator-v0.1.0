@@ -14,9 +14,9 @@ function canLevelUp(actor) {
   return actor instanceof Actor && actor.type === "character" && actor.isOwner && (game.user.isGM || getConfig().allowLevelUp);
 }
 
-function levelUp(actor) {
+function levelUp(actor, opts = {}) {
   if (!canLevelUp(actor)) return notify.warn("Du darfst diesen Charakter nicht aufsteigen lassen.");
-  try { return CharacterCreator.levelUp(actor); }
+  try { return CharacterCreator.levelUp(actor, opts); }
   catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
 
@@ -28,6 +28,44 @@ function open() {
 
 Hooks.once("init", () => {
   registerSettings();
+});
+
+/* -------------------------------------------- */
+/*  Stufenaufstieg im dnd5e-Bogen umleiten       */
+/* -------------------------------------------- */
+
+const shouldReplace = (actor) => getConfig().replaceSheetLevelUp && canLevelUp(actor);
+
+// Mit Advancements: dnd5e öffnet den AdvancementManager → stattdessen unseren Aufstieg öffnen.
+Hooks.on("dnd5e.preAdvancementManagerRender", (manager) => {
+  try {
+    if (manager._ascandirChecked) return;
+    manager._ascandirChecked = true;
+    const actor = manager.actor;
+    if (!actor || !shouldReplace(actor)) return;
+    const steps = manager.steps ?? [];
+    if (!steps.length || steps.some((st) => st.type !== "forward")) return;
+    const last = steps[steps.length - 1];
+    const clsId = last?.class?.item?.id;
+    const real = clsId ? actor.items.get(clsId) : null;
+    if (!real || real.type !== "class") return; // neue Klasse per Drag & Drop o. ä. → normal weiter
+    if (!(Number(last.class.level) > Number(real.system.levels))) return;
+    setTimeout(() => { manager.close?.().catch?.(() => {}); levelUp(actor, { classItemId: real.id }); }, 0);
+    return false;
+  } catch (e) { console.warn(`${ID} | Stufenaufstieg-Umleitung`, e); }
+});
+
+// Ohne Advancements (dnd5e-Einstellung „Advancements deaktivieren“): direkte Stufenänderung abfangen.
+Hooks.on("preUpdateItem", (item, change, options, userId) => {
+  if (userId !== game.user.id || options.ascandirLevelUp || item.type !== "class") return;
+  const lv = foundry.utils.getProperty(change, "system.levels");
+  const actor = item.actor;
+  if (lv == null || !actor || !(Number(lv) > Number(item.system.levels)) || !shouldReplace(actor)) return;
+  let disabled = false;
+  try { disabled = game.settings.get("dnd5e", "disableAdvancements"); } catch (e) { /* egal */ }
+  if (!disabled || options.isAdvancement || options.dnd5e) return;
+  setTimeout(() => levelUp(actor, { classItemId: item.id }), 0);
+  return false;
 });
 
 Hooks.once("ready", () => {

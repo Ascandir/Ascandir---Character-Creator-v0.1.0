@@ -57,3 +57,11 @@ Der Knopf **„Charakter erstellen“** erscheint oben in der Akteursliste.
 - **Ungerüstete Verteidigung** (Mönch/Barbar) und **Drakonische Widerstandskraft** setzen die RK-Berechnung automatisch.
 - Fertigkeiten nutzen wieder ihr richtiges Attribut.
 - Listen (Talente, Zauber, Laden) springen beim Anklicken nicht mehr nach oben.
+
+## Neu in 0.6.0
+
+- **Zauber:** Quellenfilter (innerhalb der vom SL freigegebenen Quellen), Filter nach Zauberschule und Sortierung nach Grad, Name oder Schule.
+- **Regeln 2024:** Gibt der Hintergrund Attributswerterhöhungen, entfallen die Attributsboni älterer Rassen (mit Hinweis im Rassen-Schritt).
+- **Charakterbogen:** Das Zauberwirken der Klasse ist nach dem Erstellen/Aufstieg als Haupt-Zauberwirken markiert.
+- **SL-Einstellung (Regeln):** „Stufenaufstieg im dnd5e-Charakterbogen durch diesen Aufstieg ersetzen“ – erhöht man im normalen Bogen die Klassenstufe, öffnet sich stattdessen der Ascandir-Aufstieg mit der Klasse vorausgewählt.
+- **Kleine Fenster:** Der Inhalt springt beim Zuweisen von Attributen nicht mehr nach oben; Laden und Schrittleiste passen sich schmalen Fenstern an.

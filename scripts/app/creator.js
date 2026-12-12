@@ -47,12 +47,13 @@ export class CharacterCreator extends ApplicationV2 {
   static #levelUps = new Map();
 
   /** Stufenaufstieg für einen Charakter öffnen. */
-  static levelUp(actor) {
+  static levelUp(actor, { classItemId = null } = {}) {
     let app = this.#levelUps.get(actor.id);
     if (!app) {
       app = new CharacterCreator({ id: `ascandir-levelup-${actor.id}`, window: { title: `Stufenaufstieg: ${actor.name}`, icon: "fa-solid fa-arrow-up-right-dots" } }, { mode: "levelup", actor });
       this.#levelUps.set(actor.id, app);
     }
+    if (classItemId) app.preselectClass = classItemId;
     app.render({ force: true }).catch((e) => reportError(e));
     app.bringToFront?.();
     return app;
@@ -108,6 +109,7 @@ export class CharacterCreator extends ApplicationV2 {
       luPick: CharacterCreator.#onLuPick,
       luHp: CharacterCreator.#onLuHp,
       theme: CharacterCreator.#onTheme,
+      spellSchool: CharacterCreator.#onSpellSchool,
       lang: CharacterCreator.#onLang,
       swap: CharacterCreator.#onSwap
     }
@@ -215,6 +217,11 @@ export class CharacterCreator extends ApplicationV2 {
 
   async #prepareLevelUp() {
     if (!this.lu) this.lu = await readActor(this.actor, this.catalog);
+    if (this.preselectClass) {
+      const c = this.lu.classes.find((x) => x.itemId === this.preselectClass);
+      this.preselectClass = null;
+      if (c?.ent && this.lu.target?.itemId !== c.itemId) { await this.#pickLuClass(c.ent.uid, c.itemId); this.step = "lu-hp"; }
+    }
     await ensureRules(this.cstate, this.catalog);
     for (const uid of Object.values(this.openCard)) { const e = this.catalog.get(uid); if (e) await this.catalog.rules(e); }
     const clsOpen = this.catalog.get(this.openCard["lu-class"]);
@@ -319,17 +326,34 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   _replaceHTML(result, content) {
-    const sc = content.querySelector(".cc-scroll");
-    const top = sc?.scrollTop ?? 0;
     const sameStep = this._lastStep === this.step;
-    const focused = document.activeElement?.matches?.("[data-search]") ? document.activeElement.selectionStart : null;
-    const lists = new Map([...content.querySelectorAll("[data-list]")].map((el) => [el.dataset.list, el.scrollTop]));
+    // Alle Scrollpositionen merken (Fensterinhalt selbst, Hauptbereich, Listen) – bei kleinen Fenstern scrollt oft der ganze Block
+    const pathOf = (el) => { const p = []; while (el && el !== content) { p.unshift([...el.parentElement.children].indexOf(el)); el = el.parentElement; } return p.join("."); };
+    const scrolled = [];
+    if (sameStep) {
+      for (const el of content.querySelectorAll("*")) if (el.scrollTop > 0 || el.scrollLeft > 0) scrolled.push({ path: pathOf(el), list: el.dataset.list ?? null, cls: el.className, top: el.scrollTop, left: el.scrollLeft });
+    }
+    const contentTop = content.scrollTop;
+    const outer = content.closest(".window-content") ?? content.parentElement;
+    const outerTop = outer && outer !== content ? outer.scrollTop : 0;
+    const searchInputs = [...content.querySelectorAll("[data-search]")].filter((e) => e.tagName === "INPUT");
+    const focusIdx = searchInputs.indexOf(document.activeElement);
+    const caret = focusIdx >= 0 ? document.activeElement.selectionStart : null;
     content.replaceChildren(result);
-    if (sameStep) for (const el of content.querySelectorAll("[data-list]")) { const t = lists.get(el.dataset.list); if (t) el.scrollTop = t; }
-    const sc2 = content.querySelector(".cc-scroll");
-    if (sc2 && sameStep) sc2.scrollTop = top;
+    if (sameStep) {
+      const findPath = (path) => { let el = content; for (const i of path.split(".").filter((x) => x !== "")) { el = el?.children?.[Number(i)]; if (!el) return null; } return el; };
+      for (const sp of scrolled) {
+        const el = (sp.list && content.querySelector(`[data-list="${CSS.escape(sp.list)}"]`)) || findPath(sp.path);
+        if (el && (sp.list || el.className === sp.cls)) { el.scrollTop = sp.top; el.scrollLeft = sp.left; }
+      }
+      content.scrollTop = contentTop;
+      if (outer && outer !== content) outer.scrollTop = outerTop;
+    }
     this._lastStep = this.step;
-    if (focused != null) { const s = content.querySelector("[data-search]"); if (s) { s.focus(); s.setSelectionRange(focused, focused); } }
+    if (focusIdx >= 0) {
+      const s = [...content.querySelectorAll("[data-search]")].filter((e) => e.tagName === "INPUT")[focusIdx];
+      if (s) { s.focus({ preventScroll: true }); if (caret != null) s.setSelectionRange(caret, caret); }
+    }
   }
 
   #themeButton() {
@@ -361,11 +385,16 @@ export class CharacterCreator extends ApplicationV2 {
     applyTheme(root);
     // Suche ohne Neuaufbau
     root.querySelectorAll("[data-search]").forEach((inp) => {
-      inp.addEventListener("input", () => { this.search = inp.value; this.#applySearch(); });
+      inp.addEventListener("input", () => {
+        this.search = inp.value;
+        root.querySelectorAll("input[data-search]").forEach((o) => { if (o !== inp) o.value = inp.value; });
+        this.#applySearch();
+      });
     });
     this.#applySearch();
     // Eingaben
     root.querySelectorAll("[data-change]").forEach((el) => el.addEventListener("change", (ev) => this.#onChange(ev, el)));
+    root.querySelectorAll("[data-spellsort]").forEach((el) => el.addEventListener("change", () => { (this.spellFilter ??= { school: "all", sort: "level" }).sort = el.value; this.render(); }));
     root.querySelectorAll("input[data-input]").forEach((el) => {
       el.addEventListener("input", (ev) => this.#onInput(ev, el));
       // Prüfungen und Seitenleiste nach kurzer Tipp-Pause aktualisieren (ohne das Fenster neu aufzubauen)
@@ -784,7 +813,9 @@ export class CharacterCreator extends ApplicationV2 {
           if (sr?.traits?.length) html += `<div class="cc-traits sub">${sr.traits.map((t) => `<details class="cc-trait" open><summary>${esc(t.name)}</summary>${t.html}</details>`).join("")}</div>`;
         }
       }
-      html += `<div class="cc-choices"><h3 class="cc-h3"><i class="fa-solid fa-hand-pointer"></i> Deine Auswahl</h3>${this.#choicesFor(d, "race") || '<p class="cc-muted">Für diese Rasse musst du nichts weiter auswählen.</p>'}
+      const asiNote = d.contribs?.find((c) => c.key === "race")?.asiDropped
+        ? '<p class="cc-note"><i class="fa-solid fa-circle-info"></i> Dein Hintergrund gibt dir die Attributswerterhöhung (Regeln 2024) – die Attributsboni dieser Rasse entfallen deshalb.</p>' : "";
+      html += `<div class="cc-choices"><h3 class="cc-h3"><i class="fa-solid fa-hand-pointer"></i> Deine Auswahl</h3>${asiNote}${this.#choicesFor(d, "race") || '<p class="cc-muted">Für diese Rasse musst du nichts weiter auswählen.</p>'}
         ${this.#fixedFeats(d, "race")}</div>`;
     }
     return html;
@@ -1050,10 +1081,66 @@ export class CharacterCreator extends ApplicationV2 {
     if (this.mode === "levelup") {
       const parts = d.blocks.map((b) => (b.kind === "class" ? this.#classSpellBlock(b, d) : this.#extraSpellBlock(b, d)));
       if (d.swap) parts.push(this.#swapBlock(d));
-      return parts.join("") || `<p class="cc-muted">Auf dieser Stufe gibt es keine neuen Zauber.</p>`;
+      return parts.length ? this.#spellToolbar() + parts.join("") : `<p class="cc-muted">Auf dieser Stufe gibt es keine neuen Zauber.</p>`;
     }
     if (!d.blocks.length) return `<p class="cc-muted">Dein Charakter wirkt (noch) keine Zauber. Du kannst diesen Schritt überspringen.</p>`;
-    return d.blocks.map((b) => (b.kind === "class" ? this.#classSpellBlock(b, d) : this.#extraSpellBlock(b, d))).join("");
+    return this.#spellToolbar() + d.blocks.map((b) => (b.kind === "class" ? this.#classSpellBlock(b, d) : this.#extraSpellBlock(b, d))).join("");
+  }
+
+  /* ---- Zauber: Quellen, Schulen, Sortierung ---- */
+
+  static SCHOOL_ORDER = ["A", "C", "D", "E", "V", "I", "N", "T"];
+  static PACK_SCHOOL = { abj: "A", con: "C", div: "D", enc: "E", evo: "V", ill: "I", nec: "N", trs: "T" };
+
+  #schoolOf(sp) {
+    if (sp.origin === "pack") return CharacterCreator.PACK_SCHOOL[sp.school] ?? null;
+    return sp.raw?.school ?? null;
+  }
+
+  #spellToolbar() {
+    const f = this.spellFilter ??= { school: "all", sort: "level" };
+    const schools = CharacterCreator.SCHOOL_ORDER;
+    return `<div class="cc-spelltools">
+      ${sourceFilterBar(this, this.catalog.list("spell"))}
+      <div class="cc-spelltools-row">
+        <div class="cc-shopcats cc-schools">
+          <button type="button" class="${f.school === "all" ? "on" : ""}" data-action="spellSchool" data-school="all">Alle Schulen</button>
+          ${schools.map((k) => `<button type="button" class="cc-school-${k} ${f.school === k ? "on" : ""}" data-action="spellSchool" data-school="${k}">${esc(SCHOOL_LABEL[k])}</button>`).join("")}
+        </div>
+        <label class="cc-sortsel"><i class="fa-solid fa-arrow-down-wide-short"></i> Sortieren
+          <select data-spellsort>
+            <option value="level" ${f.sort === "level" ? "selected" : ""}>nach Grad</option>
+            <option value="name" ${f.sort === "name" ? "selected" : ""}>nach Name</option>
+            <option value="school" ${f.sort === "school" ? "selected" : ""}>nach Schule</option>
+          </select></label>
+      </div>
+    </div>`;
+  }
+
+  /** Schulfilter und Sortierung auf eine Zauberliste anwenden. */
+  #spellView(list) {
+    const f = this.spellFilter ?? { school: "all", sort: "level" };
+    const order = CharacterCreator.SCHOOL_ORDER;
+    const so = (sp) => { const i = order.indexOf(this.#schoolOf(sp)); return i < 0 ? 99 : i; };
+    const out = f.school === "all" ? [...list] : list.filter((sp) => this.#schoolOf(sp) === f.school);
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    if (f.sort === "name") out.sort(byName);
+    else if (f.sort === "school") out.sort((a, b) => so(a) - so(b) || a.level - b.level || byName(a, b));
+    else out.sort((a, b) => a.level - b.level || byName(a, b));
+    return out;
+  }
+
+  /** Zwischenüberschrift für gruppierte Zauberlisten. */
+  #spellGroupHead(sp) {
+    const f = this.spellFilter ?? { sort: "level" };
+    if (f.sort === "school") { const k = this.#schoolOf(sp); return { key: k ?? "?", label: SCHOOL_LABEL[k] ?? "Sonstige" }; }
+    if (f.sort === "name") return { key: sp.name[0]?.toUpperCase() ?? "?", label: sp.name[0]?.toUpperCase() ?? "?" };
+    return { key: String(sp.level), label: sp.level ? `Grad ${sp.level}` : "Zaubertricks" };
+  }
+
+  static async #onSpellSchool(ev, target) {
+    (this.spellFilter ??= { school: "all", sort: "level" }).school = target.dataset.school;
+    await this.render();
   }
 
   #spellRow(sp, { on, disabled, action, block, extra = "", sub = "" }) {
@@ -1082,8 +1169,8 @@ export class CharacterCreator extends ApplicationV2 {
       list = list.filter((sp) => !this.lu.spellNames.has(lc(sp.name)) && !swapIn.includes(sp.uid));
     }
     const always = b.always.map((f) => this.catalog.spellByRef(f.uid)).filter(Boolean);
-    const cantrips = list.filter((s) => s.level === 0).sort((a, b2) => a.name.localeCompare(b2.name));
-    const leveled = list.filter((s) => s.level > 0).sort((a, b2) => a.level - b2.level || a.name.localeCompare(b2.name));
+    const cantrips = this.#spellView(list.filter((s) => s.level === 0));
+    const leveled = this.#spellView(list.filter((s) => s.level > 0));
     const spellCap = cs.mode === "spellbook" ? cs.spellbook : cs.mode === "known" ? cs.known : cs.prepared;
     const spellLabel = (cs.levelUp ? "Neu: " : "") + (cs.mode === "spellbook" ? "Zauberbuch" : cs.mode === "known" ? "Bekannte Zauber" : "Vorbereitete Zauber");
     const tab = this.spellTab.cls ?? (cs.cantrips ? "c" : "s");
@@ -1099,8 +1186,7 @@ export class CharacterCreator extends ApplicationV2 {
       ${cs.cantrips ? `<button type="button" class="${tab === "c" ? "on" : ""}" data-action="spellTab" data-block="cls" data-tab="c">${cs.levelUp ? "Neue " : ""}Zaubertricks <span class="cc-counter ${st.cantrips.length >= cs.cantrips ? "done" : ""}">${st.cantrips.length}/${cs.cantrips}</span></button>` : ""}
       ${spellCap ? `<button type="button" class="${tab === "s" ? "on" : ""}" data-action="spellTab" data-block="cls" data-tab="s">${spellLabel} <span class="cc-counter ${st.spells.length >= spellCap ? "done" : ""}">${st.spells.length}/${spellCap}</span></button>` : ""}
       ${cs.mode === "spellbook" && cs.prepared ? `<span class="cc-hint">Davon vorbereitet: <span class="cc-counter ${st.prepared.length >= cs.prepared ? "done" : ""}">${st.prepared.length}/${cs.prepared}</span> (Stern anklicken)</span>` : ""}
-    </div>
-    <div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div>`;
+    </div>`;
     if (tab === "c" && cs.cantrips) {
       const full = st.cantrips.length >= cs.cantrips;
       html += `<div class="cc-picklist cc-searchable" data-list="cls-c">${cantrips.map((s) => this.#spellRow(s, { on: st.cantrips.includes(s.uid), disabled: full && !st.cantrips.includes(s.uid), action: "spell", block: "cls", sub: "cantrips" })).join("") || '<em class="cc-muted">Keine Zaubertricks gefunden.</em>'}</div>`;
@@ -1110,7 +1196,8 @@ export class CharacterCreator extends ApplicationV2 {
       let lastLv = null;
       html += `<div class="cc-picklist cc-searchable" data-list="cls-s">`;
       for (const s of leveled) {
-        if (s.level !== lastLv) { html += `<div class="cc-lvhead">Grad ${s.level}</div>`; lastLv = s.level; }
+        const gh = this.#spellGroupHead(s);
+        if (gh.key !== lastLv) { html += `<div class="cc-lvhead">${esc(gh.label)}</div>`; lastLv = gh.key; }
         const on = st.spells.includes(s.uid);
         const prep = st.prepared.includes(s.uid);
         const star = cs.mode === "spellbook" ? `<button type="button" class="cc-star ${prep ? "on" : ""}" data-action="prepare" data-uid="${esc(s.uid)}" ${!on || (!prep && pFull) ? "disabled" : ""} title="Vorbereiten"><i class="fa-${prep ? "solid" : "regular"} fa-star"></i></button>` : "";
@@ -1133,12 +1220,11 @@ export class CharacterCreator extends ApplicationV2 {
     b.choices.forEach((c, ci) => {
       const key = `${b.id}:${ci}`;
       const sel = this.cstate.spells[key] ?? [];
-      const list = dedupeByName(this.#filtered(this.catalog.list("spell").filter((s) => this.catalog.spellMatches(s, c.filter)))).sort((a, b2) => a.level - b2.level || a.name.localeCompare(b2.name));
+      const list = this.#spellView(dedupeByName(this.#filtered(this.catalog.list("spell").filter((s) => this.catalog.spellMatches(s, c.filter)))));
       const full = sel.length >= c.count;
       const what = c.filter.levels?.length === 1 ? (c.filter.levels[0] === 0 ? "Zaubertrick" : `Zauber des Grades ${c.filter.levels[0]}`) : "Zauber";
       const from = c.filter.classes ? ` aus der Liste: ${c.filter.classes.map(titleCase).join(", ")}` : "";
       html += `<div class="cc-choice cc-searchable">${choiceHead(`${c.count}× ${what}${from}`, sel.length, c.count)}
-        ${list.length > 12 ? `<div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div>` : ""}
         <div class="cc-picklist" data-list="${esc(key)}">${list.map((s) => this.#spellRow(s, { on: sel.includes(s.uid), disabled: full && !sel.includes(s.uid), action: "spell", block: key, sub: String(c.count) })).join("") || '<em class="cc-muted">Keine passenden Zauber in den freigegebenen Quellen.</em>'}</div></div>`;
     });
     return html + `</section>`;
@@ -1566,7 +1652,7 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   #currentSourceIds() {
-    const map = { race: "race", background: "background", class: "class", "lu-class": "class", feats: "feat", shop: null };
+    const map = { race: "race", background: "background", class: "class", "lu-class": "class", feats: "feat", spells: "spell", shop: null };
     const k = map[this.step];
     const ents = k ? this.catalog.list(k) : [...(this.shop5et ?? []), ...(this.shopPackItems ?? [])];
     return [...new Set(ents.map((e) => e.source))];
@@ -1924,7 +2010,7 @@ export class CharacterCreator extends ApplicationV2 {
       html += `<label class="cc-field inline"><span>Vergessen:</span><select data-change="swapOut" data-kind="${kind}"><option value="">– nichts tauschen –</option>${options}</select></label>`;
       if (out) {
         const list = avail.filter((sp) => (cantrip ? sp.level === 0 : sp.level > 0)).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
-        html += `<p class="cc-hint">Stattdessen lernen:</p><div class="cc-search small"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-search placeholder="Zauber suchen …" value="${esc(this.search)}"></div><div class="cc-picklist" data-list="swap-${kind}">`;
+        html += `<p class="cc-hint">Stattdessen lernen:</p><div class="cc-picklist cc-searchable" data-list="swap-${kind}">`;
         let lastLv = null;
         for (const sp of list) {
           if (!cantrip && sp.level !== lastLv) { html += `<div class="cc-lvhead">Grad ${sp.level}</div>`; lastLv = sp.level; }
@@ -1948,9 +2034,12 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   static async #onLuPick(ev, target) {
+    await this.#pickLuClass(target.dataset.uid, target.dataset.item || null);
+    await this.render();
+  }
+
+  async #pickLuClass(uid, itemId) {
     const lu = this.lu;
-    const uid = target.dataset.uid;
-    const itemId = target.dataset.item || null;
     const ent = this.catalog.get(uid);
     if (!ent) return;
     await this.catalog.rules(ent);
@@ -1967,7 +2056,6 @@ export class CharacterCreator extends ApplicationV2 {
     this.cstate.choices = {};
     this.cstate.spells = {};
     this.openCard["lu-class"] = null;
-    await this.render();
   }
 
   static async #onLuHp(ev, target) {
