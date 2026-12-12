@@ -599,3 +599,13 @@ body.theme-dark .ascandir-cc:not(.cc-light):not(.theme-light) .cc-fluff::after {
 .ascandir-cc .cc-chip.dup { outline: 2px solid var(--cc-warn); outline-offset: -2px; }
 .cc-spell-owned { font-size: .78em; font-weight: 600; color: var(--cc-warn); margin-left: 6px; }
 .cc-pick.owned { opacity: .7; }
+
+/* Zeile anklicken = Beschreibung aufklappen, Kreis = auswählen */
+.ascandir-cc div.cc-pick-main { cursor: pointer; }
+.ascandir-cc div.cc-pick-main:hover { background: var(--cc-panel-2); }
+.ascandir-cc div.cc-pick-main.is-disabled .cc-pick-name, .ascandir-cc div.cc-pick-main.is-disabled .cc-pick-meta { opacity: .55; }
+.ascandir-cc .cc-pick-sel { grid-row: span 2; width: 30px; height: 30px; margin: -4px 0 -4px -6px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--cc-muted); font-size: 1.15em; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.ascandir-cc .cc-pick-sel:hover:not(:disabled) { border-color: var(--cc-accent); color: var(--cc-accent); background: var(--cc-sel-bg); box-shadow: none; }
+.ascandir-cc .cc-pick-sel:disabled { opacity: .45; cursor: not-allowed; }
+.cc-pick.on .cc-pick-sel { color: var(--cc-accent); }
+.ascandir-cc .cc-pick-main { grid-template-columns: 30px 1fr; }

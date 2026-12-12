@@ -277,6 +277,7 @@ const PHRASES = {
   "5e.tools-Daten (leer = Standard)": "5e.tools data (empty = default)", "5e.tools-Bilder (leer = Standard)": "5e.tools images (empty = default)",
   "Partnered/Homebrew-Archiv (leer = Standard)": "Partnered/homebrew archive (empty = default)", "Stufenaufstieg ": "Level up ",
   "Charaktercreator einrichten": "Set up character creator",
+  "Beschreibung anzeigen": "Show description", "Auswählen": "Select", "Abwählen": "Deselect",
   "Stufenaufstieg (gewählter Token oder eigener Charakter)": "Level up (selected token or own character)",
   "Quellen (5e.tools, Partnered, Kompendien), Würfelregeln, Bonustalent und Laden für den Charaktercreator festlegen.": "Set sources (5e.tools, Partnered, compendiums), dice rules, bonus feat and shop for the character creator.",
   "Alle Schulen": "All schools", "Sortieren": "Sort", "nach Grad": "by level", "nach Name": "by name", "nach Schule": "by school", "Sonstige": "Other",

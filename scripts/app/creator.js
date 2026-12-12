@@ -680,11 +680,11 @@ export class CharacterCreator extends ApplicationV2 {
       const dis = !on && selected.length >= ch.count && ch.count > 1;
       const open = this.more.has(`${ch.id}|${f.uid}`);
       return `<div class="cc-pick ${on ? "on" : ""}" data-search="${esc(lc(f.name))}">
-        <button type="button" class="cc-pick-main" data-action="pick" data-choice="${esc(ch.id)}" data-value="${esc(f.uid)}" data-max="${ch.count}" ${dis ? "disabled" : ""}>
-          <i class="${on ? "fa-solid fa-circle-check" : "fa-regular fa-circle"}"></i>
+        <div class="cc-pick-main ${dis ? "is-disabled" : ""}" data-action="showMore" data-key="${esc(`${ch.id}|${f.uid}`)}" title="Beschreibung anzeigen">
+          <button type="button" class="cc-pick-sel" data-action="pick" data-choice="${esc(ch.id)}" data-value="${esc(f.uid)}" data-max="${ch.count}" ${dis ? "disabled" : ""} title="${on ? "Abwählen" : "Auswählen"}"><i class="${on ? "fa-solid fa-circle-check" : "fa-regular fa-circle"}"></i></button>
           <span class="cc-pick-name">${esc(f.name)} ${sourceBadge(f)}</span>
           <span class="cc-pick-meta">${esc(featCategoryLabel(f))}${probs.length ? ` · <span class="cc-warn-text">Voraussetzung: ${esc(probs.join(", "))}</span>` : ""}${already ? ` · <span class="cc-warn-text">bereits: ${esc(already)}</span>` : ""}</span>
-        </button>
+        </div>
         <button type="button" class="cc-info-btn" data-action="showMore" data-key="${esc(`${ch.id}|${f.uid}`)}" title="Beschreibung"><i class="fa-solid ${open ? "fa-chevron-up" : "fa-circle-info"}"></i></button>
         ${open ? `<div class="cc-pick-body">${this.#entityHtml(f)}</div>` : ""}
       </div>`;
@@ -715,11 +715,11 @@ export class CharacterCreator extends ApplicationV2 {
       const dis = (!on && selected.length >= ch.count && ch.count > 1) || tooLow;
       const open = this.more.has(`${ch.id}|${o.uid}`);
       return `<div class="cc-pick ${on ? "on" : ""}" data-search="${esc(lc(o.name))}">
-        <button type="button" class="cc-pick-main" data-action="pick" data-choice="${esc(ch.id)}" data-value="${esc(o.uid)}" data-max="${ch.count}" ${dis ? "disabled" : ""}>
-          <i class="${on ? "fa-solid fa-circle-check" : "fa-regular fa-circle"}"></i>
+        <div class="cc-pick-main ${dis ? "is-disabled" : ""}" data-action="showMore" data-key="${esc(`${ch.id}|${o.uid}`)}" title="Beschreibung anzeigen">
+          <button type="button" class="cc-pick-sel" data-action="pick" data-choice="${esc(ch.id)}" data-value="${esc(o.uid)}" data-max="${ch.count}" ${dis ? "disabled" : ""} title="${on ? "Abwählen" : "Auswählen"}"><i class="${on ? "fa-solid fa-circle-check" : "fa-regular fa-circle"}"></i></button>
           <span class="cc-pick-name">${esc(o.name)} ${sourceBadge(o)}</span>
           <span class="cc-pick-meta">${pre.length ? `<span class="${tooLow ? "cc-warn-text" : ""}">Voraussetzung: ${esc(pre.join(", "))}</span>` : esc(o.summary ?? "")}</span>
-        </button>
+        </div>
         <button type="button" class="cc-info-btn" data-action="showMore" data-key="${esc(`${ch.id}|${o.uid}`)}"><i class="fa-solid ${open ? "fa-chevron-up" : "fa-circle-info"}"></i></button>
         ${open ? `<div class="cc-pick-body">${this.catalog.html(o.raw.entries)}</div>` : ""}
       </div>`;
@@ -1193,9 +1193,9 @@ export class CharacterCreator extends ApplicationV2 {
     const isOwned = !!ownedBy && !on;
     const note = ownedBy ? `<span class="cc-spell-owned"><i class="fa-solid ${on ? "fa-triangle-exclamation" : "fa-check"}"></i> ${on ? "Doppelt – bereits durch" : "Bereits durch"} ${esc(ownedBy)}</span>` : "";
     return `<div class="cc-pick ${on ? "on" : ""} ${isOwned ? "owned" : ""}" data-search="${esc(lc(sp.name))}">
-      <button type="button" class="cc-pick-main" data-action="${action}" data-block="${esc(block)}" data-uid="${esc(sp.uid)}" data-sub="${esc(sub)}" ${disabled || isOwned ? "disabled" : ""}>
-        <i class="${on ? "fa-solid fa-circle-check" : isOwned ? "fa-solid fa-check" : "fa-regular fa-circle"}"></i>
-        <span class="cc-pick-name">${esc(sp.name)} ${sourceBadge(sp)}${note}</span><span class="cc-pick-meta">${spellMeta(sp)}</span></button>
+      <div class="cc-pick-main ${disabled || isOwned ? "is-disabled" : ""}" data-action="showMore" data-key="${esc(`sp|${block}|${sp.uid}`)}" title="Beschreibung anzeigen">
+        <button type="button" class="cc-pick-sel" data-action="${action}" data-block="${esc(block)}" data-uid="${esc(sp.uid)}" data-sub="${esc(sub)}" ${disabled || isOwned ? "disabled" : ""} title="${on ? "Abwählen" : "Auswählen"}"><i class="${on ? "fa-solid fa-circle-check" : isOwned ? "fa-solid fa-check" : "fa-regular fa-circle"}"></i></button>
+        <span class="cc-pick-name">${esc(sp.name)} ${sourceBadge(sp)}${note}</span><span class="cc-pick-meta">${spellMeta(sp)}</span></div>
       ${extra}
       <button type="button" class="cc-info-btn" data-action="showMore" data-key="${esc(`sp|${block}|${sp.uid}`)}"><i class="fa-solid ${open ? "fa-chevron-up" : "fa-circle-info"}"></i></button>
       ${open ? `<div class="cc-pick-body">${this.#spellHtml(sp)}</div>` : ""}</div>`;
