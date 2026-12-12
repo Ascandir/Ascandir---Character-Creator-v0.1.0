@@ -1,0 +1,597 @@
+/**
+ * Baut aus dem Creator-Zustand einen dnd5e-Charakter (Actor + Items).
+ */
+import { ID } from "./config.js";
+import { renderEntries, stripTags } from "./render.js";
+import {
+  ABILITIES, SCHOOLS, DAMAGE_TYPES, SIZE, cpToCurrency, toolKey, TOOLS, DND5E_PROGRESSION, resolveAdditionalSpells
+} from "./rules.js";
+
+const lc = (s) => String(s ?? "").toLowerCase();
+const slug = (s) => lc(s).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const rid = () => foundry.utils.randomID();
+
+/* -------------------------------------------- */
+/*  Kompendium-Abgleich                         */
+/* -------------------------------------------- */
+
+let matchIndex = null;
+async function packIndex(cfg) {
+  if (matchIndex?.key === JSON.stringify(cfg.matchPacks)) return matchIndex.map;
+  const ids = cfg.matchPacks?.length ? cfg.matchPacks : game.packs.filter((p) => p.documentName === "Item").map((p) => p.collection);
+  const map = new Map();
+  for (const id of ids) {
+    const pack = game.packs.get(id);
+    if (!pack || pack.documentName !== "Item") continue;
+    try {
+      const idx = await pack.getIndex({ fields: ["system.type.value"] });
+      for (const e of idx) {
+        const k = `${e.type}|${lc(e.name)}`;
+        if (!map.has(k)) map.set(k, e.uuid);
+      }
+    } catch (err) { /* Kompendium nicht lesbar */ }
+  }
+  matchIndex = { key: JSON.stringify(cfg.matchPacks), map };
+  return map;
+}
+
+async function fromPack(cfg, type, name) {
+  if (!cfg.preferPacks) return null;
+  const map = await packIndex(cfg);
+  const types = Array.isArray(type) ? type : [type];
+  for (const t of types) {
+    const uuid = map.get(`${t}|${lc(name)}`);
+    if (uuid) {
+      const doc = await fromUuid(uuid);
+      if (doc) { const o = doc.toObject(); delete o._id; foundry.utils.setProperty(o, "_stats.compendiumSource", uuid); return o; }
+    }
+  }
+  return null;
+}
+
+async function packDoc(uuid) {
+  const doc = await fromUuid(uuid);
+  if (!doc) return null;
+  const o = doc.toObject();
+  delete o._id;
+  foundry.utils.setProperty(o, "_stats.compendiumSource", uuid);
+  return o;
+}
+
+/* -------------------------------------------- */
+/*  5e.tools → dnd5e                            */
+/* -------------------------------------------- */
+
+function html(catalog, entries) {
+  return renderEntries(entries ?? [], { resolve: catalog.resolveRef, img: (h) => catalog.ft?.img(h), forFoundry: true })
+    .replace(/<a class="cc-ref"[^>]*>(.*?)<\/a>/g, "<strong>$1</strong>")
+    .replace(/<span class="cc-(?:tagref|dice)">(.*?)<\/span>/g, "$1");
+}
+
+function sourceField(catalog, ent) {
+  const name = ent.sourceName ?? catalog.ft?.sources.info(ent.source)?.name ?? ent.source;
+  return { book: name, page: ent.raw?.page ? String(ent.raw.page) : "", custom: "", license: "" };
+}
+
+function featureItem(catalog, { name, entries, htmlText, type = "class", subtype = "", requirements = "", source }) {
+  return {
+    name: stripTags(name), type: "feat", img: "icons/svg/book.svg",
+    system: { description: { value: htmlText ?? html(catalog, entries) }, type: { value: type, subtype }, requirements, source: source ?? {} },
+    flags: { [ID]: { generated: true } }
+  };
+}
+
+const FEAT_SUBTYPE = { O: "origin", G: "general", FS: "fightingStyle", "FS:P": "fightingStyle", "FS:R": "fightingStyle", EB: "epicBoon" };
+const OPT_SUBTYPE = { EI: "eldritchInvocation", "FS:F": "fightingStyle", "FS:P": "fightingStyle", "FS:R": "fightingStyle", "FS:B": "fightingStyle", "MV:B": "maneuver", MV: "maneuver", MM: "metamagic", PB: "pact", AI: "artificerInfusion", AS: "arcaneShot", RN: "rune" };
+
+async function featData(app, ent) {
+  const { catalog, cfg } = app;
+  if (ent.origin === "pack") return packDoc(ent.uuid);
+  const fromP = await fromPack(cfg, "feat", ent.name);
+  if (fromP) return fromP;
+  const r = ent.raw;
+  return {
+    name: ent.name, type: "feat", img: "icons/svg/upgrade.svg",
+    system: {
+      description: { value: html(catalog, r.entries) },
+      type: { value: "feat", subtype: FEAT_SUBTYPE[r.category] ?? "" },
+      requirements: prereqText(r),
+      prerequisites: { repeatable: !!r.repeatable },
+      source: sourceField(catalog, ent)
+    }
+  };
+}
+
+function prereqText(r) {
+  return (r.prerequisite ?? []).map((p) => [p.level ? `Level ${p.level.level ?? p.level}` : "", ...(p.ability ?? []).map((a) => Object.entries(a).map(([k, v]) => `${k.toUpperCase()} ${v}+`).join(" or ")), p.feature ? p.feature.join(", ") : "", p.spellcasting ? "Spellcasting" : ""].filter(Boolean).join(", ")).join(" or ");
+}
+
+/* ---------------- Zauber ---------------- */
+
+const ACT = { action: "action", bonus: "bonus", reaction: "reaction", minute: "minute", hour: "hour", round: "round" };
+const DUR = { round: "round", minute: "minute", hour: "hour", day: "day", turn: "turn", week: "week", year: "year" };
+const TEMPLATE = { radius: "radius", sphere: "sphere", cone: "cone", line: "line", cube: "cube", cylinder: "cylinder", emanation: "radius", hemisphere: "sphere" };
+
+function firstDice(entries, tag = "damage") {
+  const txt = JSON.stringify(entries ?? []);
+  const m = txt.match(new RegExp(`\\{@${tag} (\\d+)d(\\d+)(?:\\s*\\+\\s*(\\d+))?`));
+  return m ? { number: Number(m[1]), denomination: Number(m[2]), bonus: m[3] ?? "" } : null;
+}
+
+function spellData(catalog, ent, { method = "spell", prepared = 1, ability = null, sourceItem = "" } = {}) {
+  const r = ent.raw;
+  const props = [];
+  if (r.components?.v) props.push("vocal");
+  if (r.components?.s) props.push("somatic");
+  if (r.components?.m) props.push("material");
+  if (r.duration?.some((d) => d.concentration)) props.push("concentration");
+  if (r.meta?.ritual) props.push("ritual");
+  const m = r.components?.m;
+  const materials = typeof m === "object" ? { value: m.text ?? "", consumed: !!m.consume, cost: Math.round((m.cost ?? 0) / 100), supply: 0 } : { value: m && m !== true ? String(m) : "", consumed: false, cost: 0, supply: 0 };
+  const t = r.time?.[0] ?? { number: 1, unit: "action" };
+  const activation = { type: ACT[t.unit] ?? "special", value: t.number ?? 1, condition: t.condition ?? "" };
+  const dur = r.duration?.[0] ?? { type: "instant" };
+  const duration = dur.type === "timed" ? { value: String(dur.duration?.amount ?? 1), units: DUR[dur.duration?.type] ?? "spec" } : { value: "", units: { instant: "inst", permanent: "perm", special: "spec" }[dur.type] ?? "spec" };
+  const rg = r.range ?? {};
+  let range = { value: "", units: "self" };
+  const target = { template: { type: "", size: "", units: "ft" }, affects: { type: "", count: "" } };
+  if (rg.type === "point") {
+    const dt = rg.distance?.type;
+    if (dt === "feet") range = { value: String(rg.distance.amount), units: "ft" };
+    else if (dt === "miles") range = { value: String(rg.distance.amount), units: "mi" };
+    else if (dt === "touch") range = { value: "", units: "touch" };
+    else if (dt === "self") range = { value: "", units: "self" };
+    else if (dt === "sight" || dt === "unlimited") range = { value: "", units: "spec" };
+  } else if (TEMPLATE[rg.type]) {
+    range = { value: "", units: "self" };
+    target.template = { type: TEMPLATE[rg.type], size: String(rg.distance?.amount ?? ""), units: "ft" };
+  }
+  // Aktivität
+  const dmgType = (r.damageInflict ?? [])[0];
+  let dice = firstDice(r.entries, "damage");
+  if (!dice && r.scalingLevelDice) {
+    const first = Object.values(r.scalingLevelDice.scaling ?? r.scalingLevelDice[0]?.scaling ?? {})[0];
+    const mm = String(first ?? "").match(/(\d+)d(\d+)/);
+    if (mm) dice = { number: Number(mm[1]), denomination: Number(mm[2]), bonus: "" };
+  }
+  const higher = JSON.stringify(r.entriesHigherLevel ?? []).match(/\{@scaledamage [^|]+\|[^|]+\|(\d+)d(\d+)/);
+  const part = dice ? [{ number: dice.number, denomination: dice.denomination, bonus: dice.bonus, types: dmgType ? [dmgType] : [], scaling: higher ? { mode: "whole", number: Number(higher[1]) } : { mode: r.level === 0 ? "" : "", number: 1 } }] : [];
+  const activities = {};
+  const id = rid();
+  if (r.spellAttack?.length) {
+    activities[id] = { _id: id, type: "attack", activation: { type: activation.type, value: activation.value, override: false }, attack: { type: { value: r.spellAttack[0] === "M" ? "melee" : "ranged", classification: "spell" } }, damage: { parts: part } };
+  } else if (r.savingThrow?.length) {
+    activities[id] = { _id: id, type: "save", activation: { type: activation.type, value: activation.value, override: false }, save: { ability: r.savingThrow.map((s) => s.slice(0, 3)), dc: { calculation: "spellcasting", formula: "" } }, damage: { onSave: r.level === 0 ? "none" : "half", parts: part } };
+  } else if ((r.miscTags ?? []).includes("HL")) {
+    const heal = firstDice(r.entries, "dice") ?? dice;
+    activities[id] = { _id: id, type: "heal", activation: { type: activation.type, value: activation.value, override: false }, healing: { number: heal?.number ?? null, denomination: heal?.denomination ?? null, bonus: "@mod", types: ["healing"], scaling: higher ? { mode: "whole", number: Number(higher[1]) } : { mode: "", number: 1 } } };
+  } else if (part.length) {
+    activities[id] = { _id: id, type: "damage", activation: { type: activation.type, value: activation.value, override: false }, damage: { parts: part } };
+  } else {
+    activities[id] = { _id: id, type: "utility", activation: { type: activation.type, value: activation.value, override: false } };
+  }
+  return {
+    name: ent.name, type: "spell", img: "icons/svg/daze.svg",
+    system: {
+      description: { value: html(catalog, r.entries) + (r.entriesHigherLevel ? html(catalog, r.entriesHigherLevel) : "") },
+      source: sourceField(catalog, ent),
+      level: r.level ?? 0, school: SCHOOLS[r.school] ?? "", properties: props, materials, activation, duration, range, target,
+      method, prepared, ability: ability ?? "", sourceItem, activities
+    }
+  };
+}
+
+async function spellItem(app, ent, opts) {
+  if (!ent) return null;
+  let data = ent.origin === "pack" ? await packDoc(ent.uuid) : await fromPack(app.cfg, "spell", ent.name);
+  if (!data) data = spellData(app.catalog, ent, opts);
+  data.system ??= {};
+  data.system.method = opts.method;
+  data.system.prepared = opts.prepared;
+  if (opts.ability) data.system.ability = opts.ability;
+  if (opts.sourceItem) data.system.sourceItem = opts.sourceItem;
+  if (opts.uses) data.system.uses = opts.uses;
+  return data;
+}
+
+/* ---------------- Gegenstände ---------------- */
+
+const WEAPON_PROPS = { V: "ver", "2H": "two", F: "fin", L: "lgt", H: "hvy", R: "rch", T: "thr", A: "amm", LD: "lod", S: "spc", RLD: "rel", BF: "fir" };
+const AMMO = { arrow: "arrow", bolt: "crossbowBolt", "crossbow bolt": "crossbowBolt", "sling bullet": "slingBullet", needle: "blowgunNeedle", "blowgun needle": "blowgunNeedle", bullet: "firearmBullet" };
+
+function priceOf(cp) {
+  cp = Number(cp) || 0;
+  if (cp % 100 === 0) return { value: cp / 100, denomination: "gp" };
+  if (cp % 10 === 0) return { value: cp / 10, denomination: "sp" };
+  return { value: cp, denomination: "cp" };
+}
+
+function itemData(catalog, raw, qty = 1) {
+  const t = String(raw.type ?? "").split("|")[0];
+  const base = {
+    name: raw.name, img: "icons/svg/item-bag.svg",
+    system: {
+      description: { value: html(catalog, raw.entries ?? []) },
+      source: { book: catalog.ft?.sources.info(raw.source)?.name ?? raw.source, page: raw.page ? String(raw.page) : "", custom: "" },
+      quantity: qty, weight: { value: Number(raw.weight) || 0, units: "lb" }, price: priceOf(raw.value)
+    }
+  };
+  const key = lc(raw.name).replace(/[^a-z]/g, "");
+  if (raw.weapon || t === "M" || t === "R") {
+    const dm = String(raw.dmg1 ?? "").match(/(\d+)d(\d+)/);
+    const dv = String(raw.dmg2 ?? "").match(/(\d+)d(\d+)/);
+    const [rn, rl] = String(raw.range ?? "").split("/").map(Number);
+    return foundry.utils.mergeObject(base, {
+      type: "weapon", img: "icons/svg/sword.svg",
+      system: {
+        type: { value: `${raw.weaponCategory === "martial" ? "martial" : "simple"}${t === "R" ? "R" : "M"}`, baseItem: CONFIG.DND5E.weaponIds?.[key] ? key : "" },
+        damage: { base: { number: dm ? Number(dm[1]) : null, denomination: dm ? Number(dm[2]) : null, types: raw.dmgType ? [DAMAGE_TYPES[raw.dmgType]] : [] }, versatile: dv ? { number: Number(dv[1]), denomination: Number(dv[2]), types: raw.dmgType ? [DAMAGE_TYPES[raw.dmgType]] : [] } : {} },
+        range: rn ? { value: rn, long: rl || null, units: "ft" } : { value: null, long: null, units: "ft", reach: null },
+        properties: (raw.property ?? []).map((p) => WEAPON_PROPS[String(p?.uid ?? p).split("|")[0]]).filter(Boolean),
+        mastery: raw.mastery?.[0] ? lc(String(raw.mastery[0]).split("|")[0]) : "",
+        equipped: true, proficient: null
+      }
+    });
+  }
+  if (["LA", "MA", "HA", "S"].includes(t)) {
+    return foundry.utils.mergeObject(base, {
+      type: "equipment", img: t === "S" ? "icons/svg/shield.svg" : "icons/svg/statue.svg",
+      system: {
+        type: { value: { LA: "light", MA: "medium", HA: "heavy", S: "shield" }[t], baseItem: CONFIG.DND5E.armorIds?.[key] ? key : (CONFIG.DND5E.shieldIds?.[key] ? key : "") },
+        armor: { value: Number(raw.ac) || 0, dex: t === "MA" ? 2 : t === "HA" ? 0 : null },
+        strength: Number(raw.strength) || null,
+        properties: raw.stealth ? ["stealthDisadvantage"] : [],
+        equipped: true
+      }
+    });
+  }
+  if (["T", "AT", "GS", "INS"].includes(t)) {
+    return foundry.utils.mergeObject(base, { type: "tool", img: "icons/svg/padlock.svg", system: { type: { value: { AT: "art", INS: "music", GS: "game" }[t] ?? "", baseItem: toolKey(raw.name) ?? "" }, ability: CONFIG.DND5E.tools?.[toolKey(raw.name)]?.ability ?? "int" } });
+  }
+  if (t === "A" || t === "AF") {
+    const sub = Object.entries(AMMO).find(([n]) => lc(raw.name).includes(n))?.[1] ?? "";
+    return foundry.utils.mergeObject(base, { type: "consumable", img: "icons/svg/target.svg", system: { type: { value: "ammo", subtype: sub }, quantity: qty } });
+  }
+  if (t === "P") return foundry.utils.mergeObject(base, { type: "consumable", img: "icons/svg/tankard.svg", system: { type: { value: "potion" } } });
+  if (t === "SC") return foundry.utils.mergeObject(base, { type: "consumable", img: "icons/svg/book.svg", system: { type: { value: "scroll" } } });
+  if (t === "FD") return foundry.utils.mergeObject(base, { type: "consumable", img: "icons/svg/pawprint.svg", system: { type: { value: "food" } } });
+  if (t === "SCF") return foundry.utils.mergeObject(base, { type: "equipment", img: "icons/svg/wand.svg", system: { type: { value: "trinket" }, properties: ["foc"] } });
+  if (raw.containerCapacity) return foundry.utils.mergeObject(base, { type: "container", img: "icons/svg/chest.svg", system: { capacity: {} } });
+  return foundry.utils.mergeObject(base, { type: "loot", system: { type: { value: "gear" } } });
+}
+
+/** 5e.tools-Gegenstand (inkl. Pack-Inhalt) als Liste von Items. */
+async function itemsFor(app, uid, qty = 1, depth = 0) {
+  const raw = app.catalog.ft?.find("item", uid, "PHB");
+  if (!raw) return [];
+  if (raw.packContents && depth < 2) {
+    const out = [];
+    for (const pc of raw.packContents) {
+      const ref = typeof pc === "string" ? pc : pc.item;
+      const q = (typeof pc === "object" ? pc.quantity ?? 1 : 1) * qty;
+      if (ref) out.push(...await itemsFor(app, ref, q, depth + 1));
+      else if (pc.special) out.push({ name: pc.special, type: "loot", system: { quantity: q, type: { value: "gear" } } });
+    }
+    // Munitionsbündel (Arrows (20)) → einzelne Pfeile zusammenfassen
+    if (raw.type?.startsWith?.("A")) {
+      const single = out[0];
+      if (single) { single.system.quantity = raw.packContents.reduce((a, pc) => a + (pc.quantity ?? 1), 0) * qty; return [single]; }
+    }
+    return out;
+  }
+  const fromP = await fromPack(app.cfg, ["weapon", "equipment", "consumable", "tool", "loot", "container"], raw.name);
+  if (fromP) { fromP.system ??= {}; fromP.system.quantity = qty; return [fromP]; }
+  return [itemData(app.catalog, raw, qty)];
+}
+
+/** Gleichnamige Gegenstände zusammenführen. */
+function stackItems(items) {
+  const out = [];
+  for (const it of items) {
+    const same = out.find((o) => o.name === it.name && o.type === it.type && !["weapon", "equipment"].includes(it.type));
+    if (same) same.system.quantity = (Number(same.system.quantity) || 1) + (Number(it.system?.quantity) || 1);
+    else out.push(it);
+  }
+  return out;
+}
+
+/* -------------------------------------------- */
+/*  Zusammenbau                                 */
+/* -------------------------------------------- */
+
+const SKIP_TRAITS = new Set(["age", "size", "speed", "languages", "alignment", "creature type", "ability score increase", "ability score increases"]);
+
+export async function assemble(app, d) {
+  const { catalog, cfg, state: s } = app;
+  const L = s.startLevel;
+  const items = [];
+  const race = catalog.get(s.race.uid), sub = catalog.get(s.race.sub), bg = catalog.get(s.background.uid);
+  const cls = catalog.get(s.cls.uid), sc = catalog.get(s.cls.sub);
+  const raceC = d.contribs.find((c) => c.key === "race");
+  const clsRules = d.clsRules;
+  const clsIdent = cls?.origin === "pack" ? (cls.identifier) : slug(cls?.name ?? "");
+
+  // --- Rasse
+  if (race) {
+    const rr = raceC?.rules ?? catalog.rulesSync(race);
+    if (race.origin === "pack") {
+      const o = await packDoc(race.uuid);
+      if (o) items.push(o);
+      for (const f of rr.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(fo); }
+    } else {
+      const name = sub ? `${race.name} (${sub.displayName})` : race.name;
+      items.push({
+        name, type: "race", img: race.img ?? "icons/svg/mystery-man.svg",
+        system: {
+          description: { value: (rr.fluffHtml ? `${rr.fluffHtml}<hr>` : "") + html(catalog, (sub ? sub.raw.entries : race.raw.entries) ?? []) },
+          source: sourceField(catalog, race), identifier: slug(name),
+          movement: { speeds: Object.fromEntries(Object.entries(rr.speed ?? { walk: 30 }).map(([k, v]) => [k, String(v)])), units: "ft" },
+          senses: { ranges: rr.darkvision ? { darkvision: rr.darkvision } : {}, units: "ft" },
+          type: { value: rr.creatureType ?? "humanoid" }
+        }
+      });
+      for (const t of rr.traits ?? []) {
+        if (SKIP_TRAITS.has(lc(t.name))) continue;
+        items.push(featureItem(catalog, { name: t.name, entries: t.entries, type: "race", requirements: race.name, source: sourceField(catalog, race) }));
+      }
+    }
+  }
+
+  // --- Hintergrund
+  if (bg) {
+    const br = catalog.rulesSync(bg);
+    if (bg.origin === "pack") { const o = await packDoc(bg.uuid); if (o) items.push(o); }
+    else {
+      items.push({ name: bg.name, type: "background", img: bg.img ?? "icons/svg/book.svg", system: { description: { value: (br.fluffHtml ? `${br.fluffHtml}<hr>` : "") + html(catalog, bg.raw.entries) }, source: sourceField(catalog, bg), identifier: slug(bg.name) } });
+      for (const t of br.traits ?? []) if (/^feature/i.test(t.name)) items.push(featureItem(catalog, { name: t.name.replace(/^Feature:\s*/i, ""), entries: t.entries, type: "background", requirements: bg.name, source: sourceField(catalog, bg) }));
+    }
+  }
+
+  // --- Klasse
+  if (cls) {
+    const hpValue = { 1: "max" };
+    for (let i = 2; i <= L; i++) hpValue[i] = cfg.hpMode === "max" ? (clsRules?.hd ?? 8) : "avg";
+    if (cls.origin === "pack") {
+      const o = await packDoc(cls.uuid);
+      if (o) {
+        o.system.levels = L;
+        const adv = Array.isArray(o.system.advancement) ? o.system.advancement : Object.values(o.system.advancement ?? {});
+        const hpA = adv.find((a) => a.type === "HitPoints");
+        if (hpA) hpA.value = hpValue; else adv.push({ _id: rid(), type: "HitPoints", configuration: {}, value: hpValue });
+        o.system.advancement = adv;
+        items.push(o);
+      }
+      for (const f of clsRules.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(fo); }
+    } else {
+      const r = cls.raw;
+      const sc0 = clsRules.spellcasting;
+      items.push({
+        name: cls.name, type: "class", img: "icons/svg/shield.svg",
+        system: {
+          description: { value: html(catalog, app.fluffCache.get(cls.uid)?.entries ?? []) },
+          source: sourceField(catalog, cls), identifier: clsIdent, levels: L,
+          hd: { denomination: `d${clsRules.hd}`, spent: 0, additional: "" },
+          primaryAbility: { value: [...new Set((r.primaryAbility ?? []).flatMap((o) => Object.keys(o)))], all: false },
+          spellcasting: sc0?.progression ? { progression: DND5E_PROGRESSION[sc0.progression] ?? "none", ability: sc0.ability ?? "" } : { progression: "none", ability: "" },
+          advancement: [{ _id: rid(), type: "HitPoints", configuration: {}, value: hpValue }]
+        }
+      });
+      for (const f of clsRules.features ?? []) {
+        if (f.level > L || f.gainSubclass) continue;
+        if (/^ability score improvement$/i.test(f.name)) continue;
+        items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${cls.name} ${f.level}`, source: sourceField(catalog, cls) }));
+      }
+    }
+  }
+  if (sc) {
+    const sr = catalog.rulesSync(sc);
+    if (sc.origin === "pack") {
+      const o = await packDoc(sc.uuid); if (o) items.push(o);
+      for (const f of sr.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(fo); }
+    } else {
+      const ss = sr.spellcasting;
+      items.push({ name: sc.name, type: "subclass", img: "icons/svg/aura.svg", system: { description: { value: sr.html }, source: sourceField(catalog, sc), identifier: slug(sc.name), classIdentifier: clsIdent, spellcasting: ss?.progression ? { progression: DND5E_PROGRESSION[ss.progression] ?? "none", ability: ss.ability ?? "" } : { progression: "none", ability: "" } } });
+      for (const f of sr.features ?? []) if (f.level <= L) items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${sc.name} ${f.level}`, source: sourceField(catalog, sc) }));
+    }
+  }
+
+  // --- Wahlen der Klasse: Optionen, optionale Features, Item-Choices
+  for (const c of d.contribs) for (const ch of c.choices) {
+    const vals = Array.isArray(s.choices[ch.id]) ? s.choices[ch.id] : [];
+    if (ch.type === "option") {
+      for (const v of vals) {
+        const [kind, ref] = v.split("::");
+        const o = ch.options.find((x) => `${x.kind}::${x.ref}` === v);
+        if (!o) continue;
+        if (kind === "optfeature") {
+          const raw = catalog.ft?.find("optionalfeature", ref, "PHB");
+          const ent = raw ? { name: raw.name, raw, featureType: raw.featureType ?? [], source: raw.source, sourceName: catalog.ft.sources.info(raw.source).name } : null;
+          items.push(await optFeatureItem(app, ent, o));
+        }
+        else items.push(featureItem(catalog, { name: o.name, entries: o.entries, type: "class", subtype: "", requirements: ch.label, source: {} }));
+      }
+    } else if (ch.type === "optfeature") {
+      for (const uid of vals) { const ent = catalog.get(uid); if (ent) items.push(await optFeatureItem(app, ent)); }
+    } else if (ch.type === "itemChoice") {
+      for (const uuid of vals) { const o = await packDoc(uuid); if (o) items.push(o); }
+    }
+  }
+
+  // --- Talente
+  for (const f of d.feats) {
+    const data = await featData(app, f.ent);
+    if (!data) continue;
+    if (f.option) data.name = `${data.name} (${f.option.replace(/\b\w/g, (x) => x.toUpperCase())})`;
+    else {
+      const blk = s.choices[`${f.key}:spellblock`]?.[0];
+      if (blk) data.name = `${data.name} (${blk.replace(/ Spells$/, "")})`;
+    }
+    items.push(data);
+  }
+
+  // --- Zauber
+  items.push(...await spellItems(app, d, clsIdent));
+
+  // --- Ausrüstung
+  const gear = [];
+  for (const scope of ["bg", "cls"]) {
+    const rules = scope === "cls" ? clsRules : catalog.rulesSync(bg);
+    for (const it of app.chosenEquipment(scope, rules)) {
+      if (it.kind === "item") gear.push(...await itemsFor(app, it.uid, it.qty));
+      else if (it.kind === "pack") { const o = await packDoc(it.uuid); if (o) { o.system.quantity = it.qty || 1; gear.push(o); } }
+      else if (it.kind === "special") gear.push({ name: it.name.replace(/\b\w/, (x) => x.toUpperCase()), type: "loot", img: "icons/svg/item-bag.svg", system: { quantity: it.qty, type: { value: "gear" } } });
+      else if (it.kind === "equipmentType") for (const p of it.picks) {
+        if (p.startsWith("uuid:")) { const o = await packDoc(p.slice(5)); if (o) gear.push(o); }
+        else gear.push(...await itemsFor(app, p, 1));
+      }
+    }
+  }
+  for (const c of s.cart) {
+    const i = app.shopItem(c.uid);
+    if (!i) continue;
+    if (i.origin === "pack") { const o = await packDoc(i.uuid); if (o) { o.system.quantity = (Number(o.system.quantity) || 1) * c.qty; gear.push(o); } }
+    else gear.push(...await itemsFor(app, `${i.name}|${i.source}`, c.qty));
+  }
+  // Nur eine Rüstung und ein Schild ausrüsten
+  let armorOn = false, shieldOn = false;
+  for (const g of gear) {
+    if (g.type !== "equipment") continue;
+    const tv = g.system?.type?.value;
+    if (["light", "medium", "heavy"].includes(tv)) { g.system.equipped = !armorOn; armorOn = true; }
+    if (tv === "shield") { g.system.equipped = !shieldOn; shieldOn = true; }
+  }
+  items.push(...stackItems(gear));
+
+  // --- Actor-Daten
+  const abilities = {};
+  for (const a of ABILITIES) abilities[a] = { value: d.final[a] || 10, proficient: d.grants.save.has(a) ? 1 : 0 };
+  const skills = {};
+  for (const k of Object.keys(CONFIG.DND5E.skills)) skills[k] = { value: d.grants.expertise.has(k) ? 2 : d.grants.skill.has(k) ? 1 : 0 };
+  const tools = {};
+  for (const k of d.grants.tool.keys()) {
+    if (String(k).startsWith("custom:")) continue;
+    if (CONFIG.DND5E.tools?.[k] || Object.values(TOOLS).some((t) => t.key === k)) tools[k] = { value: d.grants.expertise.has(k) ? 2 : 1, ability: CONFIG.DND5E.tools?.[k]?.ability ?? "int" };
+  }
+  const langs = [], customLangs = [];
+  for (const k of d.grants.language.keys()) (String(k).startsWith("custom:") ? customLangs.push(k.slice(7)) : langs.push(k));
+  const weaponProf = [...d.grants.weapon.keys()];
+  const armorProf = [...d.grants.armor.keys()];
+  const sizeKey = s.choices["race:size"]?.[0] ?? (raceC?.rules?.size ?? ["M"])[0];
+  const rr = raceC?.rules;
+  const img = s.img || race?.img || "icons/svg/mystery-man.svg";
+  const actor = {
+    name: s.name.trim(), type: "character", img,
+    system: {
+      abilities, skills, tools,
+      attributes: {
+        hp: { value: d.hp || 1, temp: 0, tempmax: 0 },
+        movement: { speeds: Object.fromEntries(Object.entries(rr?.speed ?? { walk: 30 }).map(([k, v]) => [k, String(v)])), units: "ft" },
+        senses: { ranges: rr?.darkvision ? { darkvision: rr.darkvision } : {}, units: "ft" }
+      },
+      traits: {
+        size: SIZE[sizeKey] ?? "med",
+        languages: { value: langs, custom: customLangs.join("; ") },
+        weaponProf: { value: weaponProf, mastery: { value: [...d.grants.mastery.keys()], bonus: [] } },
+        armorProf: { value: armorProf },
+        dr: { value: [...d.grants.resist.keys()] }
+      },
+      currency: cpToCurrency(d.money.remaining),
+      details: { originalClass: "" }
+    },
+    prototypeToken: { name: s.name.trim(), actorLink: true, disposition: 1, sight: { enabled: true }, texture: { src: img } },
+    items,
+    flags: { [ID]: { created: Date.now(), version: game.modules.get(ID)?.version } }
+  };
+  if (cfg.folder && game.folders.get(cfg.folder)) actor.folder = cfg.folder;
+  return actor;
+}
+
+async function optFeatureItem(app, ent, o = null) {
+  const name = ent?.name ?? o?.name;
+  const fromP = await fromPack(app.cfg, "feat", name);
+  if (fromP) return fromP;
+  const ft = ent?.featureType?.[0] ?? o?.featureType?.[0];
+  return featureItem(app.catalog, { name, entries: ent?.raw?.entries ?? o?.entries ?? [], type: "class", subtype: OPT_SUBTYPE[ft] ?? "", requirements: prereqText(ent?.raw ?? {}), source: ent ? sourceField(app.catalog, ent) : {} });
+}
+
+async function spellItems(app, d, clsIdent) {
+  const { catalog, state: s } = app;
+  const out = [];
+  const seen = new Set();
+  const push = async (ent, opts) => {
+    if (!ent) return;
+    const k = `${lc(ent.name)}|${opts.method}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    const data = await spellItem(app, ent, opts);
+    if (data) out.push(data);
+  };
+  for (const b of d.blocks) {
+    if (b.kind === "class") {
+      const st = s.spells.cls ?? { cantrips: [], spells: [], prepared: [] };
+      const method = b.casting.progression === "pact" ? "pact" : "spell";
+      const srcItem = `class:${clsIdent}`;
+      for (const uid of st.cantrips) await push(catalog.get(uid), { method, prepared: 1, sourceItem: srcItem });
+      for (const uid of st.spells) await push(catalog.get(uid), { method, prepared: b.casting.mode === "spellbook" ? (st.prepared.includes(uid) ? 1 : 0) : 1, sourceItem: srcItem });
+      for (const f of b.always ?? []) await push(catalog.spellByRef(f.uid), { method, prepared: 2, sourceItem: srcItem });
+    } else {
+      const abil = typeof b.ability === "string" ? b.ability : (s.choices[`${b.id}:ability`]?.[0] ?? null);
+      const opt = (how) => (how === "innate" ? { method: "innate", prepared: 2, ability: abil } : how === "prepared" ? { method: "spell", prepared: 2, ability: abil } : { method: "innate", prepared: 2, ability: abil });
+      for (const f of b.fixed) await push(catalog.spellByRef(f.uid), opt(f.how));
+      for (let ci = 0; ci < b.choices.length; ci++) for (const uid of s.spells[`${b.id}:${ci}`] ?? []) await push(catalog.get(uid), opt(b.choices[ci].how));
+    }
+  }
+  void resolveAdditionalSpells;
+  return out;
+}
+
+/* -------------------------------------------- */
+/*  Erstellen (lokal oder über den SL)          */
+/* -------------------------------------------- */
+
+export async function buildCharacter(app, d) {
+  const data = await assemble(app, d);
+  if (game.user.isGM || game.user.can("ACTOR_CREATE")) return createLocal(data, game.user.id, app.cfg.assignCharacter);
+  const gm = game.users.activeGM;
+  if (!gm) throw new Error("Es ist kein Spielleiter online. Der Charakter kann erst erstellt werden, wenn ein SL eingeloggt ist (oder dir das Recht „Neue Akteure erstellen“ gibt).");
+  const requestId = rid();
+  const result = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(requestId); reject(new Error("Der Spielleiter hat nicht geantwortet.")); }, 60000);
+    pending.set(requestId, { resolve: (r) => { clearTimeout(timer); resolve(r); }, reject });
+    game.socket.emit(`module.${ID}`, { action: "create", requestId, userId: game.user.id, data, gmId: gm.id });
+  });
+  if (result.error) throw new Error(result.error);
+  // kurz warten, bis der Actor beim Spieler angekommen ist
+  for (let i = 0; i < 20 && !game.actors.get(result.actorId); i++) await new Promise((r) => setTimeout(r, 150));
+  return game.actors.get(result.actorId);
+}
+
+const pending = new Map();
+
+async function createLocal(data, userId, assign = true) {
+  if (userId !== game.user.id) data.ownership = { default: 0, [userId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
+  const actor = await Actor.implementation.create(data);
+  if (assign && actor) {
+    const user = game.users.get(userId);
+    if (user && !user.isGM && !user.character) await user.update({ character: actor.id }).catch(() => null);
+  }
+  return actor;
+}
+
+/** Socket-Handler (in main.js registriert). */
+export async function onSocket(msg) {
+  if (msg.action === "create" && game.user.isGM && msg.gmId === game.user.id) {
+    try {
+      const cfg = (await import("./config.js")).getConfig();
+      const actor = await createLocal(msg.data, msg.userId, cfg.assignCharacter);
+      game.socket.emit(`module.${ID}`, { action: "created", requestId: msg.requestId, userId: msg.userId, actorId: actor.id });
+      ui.notifications.info(`${game.users.get(msg.userId)?.name ?? "Ein Spieler"} hat den Charakter „${actor.name}“ erstellt.`);
+    } catch (e) {
+      console.error(e);
+      game.socket.emit(`module.${ID}`, { action: "created", requestId: msg.requestId, userId: msg.userId, error: e.message });
+    }
+  } else if (msg.action === "created" && msg.userId === game.user.id) {
+    pending.get(msg.requestId)?.resolve(msg);
+    pending.delete(msg.requestId);
+  }
+}

@@ -1,0 +1,38 @@
+# Ascandir - DnD5e Character Creator
+
+Schritt-für-Schritt-Charaktererstellung für **Foundry VTT v14** und **dnd5e 6.x** – gemacht für Spieler, die Foundry noch nie benutzt haben.
+
+## Schritte
+
+1. **Name & Bild**
+2. **Attribute** – Startstufe wählen, dann Punkte kaufen, Standardwerte, Würfeln (Würfe landen im Chat) oder manuell
+3. **Rasse / Spezies** – Liste mit Bild, Beschreibung und allen Merkmalen; Unterarten, Abstammungen, Größe, Attributsboni, Fertigkeiten, Herkunftstalent (Talente sind anklickbar)
+4. **Hintergrund** – Fertigkeiten/Werkzeuge/Sprachen werden hier gewählt; Startausrüstung oder Gold oder „Überspringen“ (SL vergibt eigene Startwerte)
+5. **Klasse** – Klassentabelle, Fähigkeiten bis zur Startstufe, Fertigkeiten (schon vergebene sind ausgegraut), Unterklasse, Kampfstile, Waffenmeisterschaft, Expertise, Optionen wie „Divine Order“, Attributserhöhung/Talent auf höheren Stufen, Startausrüstung
+6. **Talente** – optionales Bonustalent auf Stufe 1 (SL-Einstellung, ohne Attributserhöhung)
+7. **Zauber** – regelgenau nach Klasse und Stufe, nach Grad sortiert; dazu Zauber aus Rasse und Talenten
+8. **Ausrüstung** – Laden mit 5e.tools-Waren (wie der Plutonium-Shop) und/oder Kompendium-Gegenständen
+9. **Zusammenfassung** – Charakterprüfung mit offenen Punkten; doppelt gewählte Talente werden orange markiert, der Abschluss bleibt möglich
+
+Danach wird der Charakter angelegt und sein Bogen geöffnet. Spieler ohne das Recht „Neue Akteure erstellen“ brauchen einen eingeloggten SL – das Modul legt den Charakter dann über den SL an.
+
+## Für den Spielleiter
+
+Spieleinstellungen → **Charaktercreator einrichten** (oder im Ascandir Manager):
+
+- **Quellen**: Quellenfilter wie auf 5e.tools (Offiziell, Abenteuer, Universes Beyond, Sonstige, Prerelease, Legacy-Markierung), Partnered-Inhalte, Kompendien als zusätzliche Quelle
+- **Regeln**: erlaubte Methoden, Würfelformel, Anzahl Würfe/Versuche, Point-Buy-Punkte, max. Startstufe, TP-Regel, Bonustalent
+- **Laden**: 5e.tools, Kompendien oder beides
+- **Erweitert**: Ordner für neue Charaktere, automatische Zuweisung, gleichnamige Einträge aus Kompendien übernehmen (fertige Aktivitäten z. B. aus Plutonium-Importen), eigene Daten-URLs
+
+Spieler können im Creator nur innerhalb der freigegebenen Quellen filtern.
+
+## Installation
+
+Manifest-URL in Foundry unter „Modul installieren“:
+
+```
+https://github.com/Ascandir/Ascandir---DnD5e-Character-Creator/releases/latest/download/module.json
+```
+
+Der Knopf **„Charakter erstellen“** erscheint oben in der Akteursliste.
