@@ -1,4 +1,4 @@
-# Ascandir - DnD5e Character Creator
+# Ascandir - Character Creator
 
 Schritt-für-Schritt-Charaktererstellung für **Foundry VTT v14** und **dnd5e 6.x** – gemacht für Spieler, die Foundry noch nie benutzt haben.
 
@@ -32,7 +32,7 @@ Spieler können im Creator nur innerhalb der freigegebenen Quellen filtern.
 Manifest-URL in Foundry unter „Modul installieren“:
 
 ```
-https://github.com/Ascandir/Ascandir---DnD5e-Character-Creator/releases/latest/download/module.json
+https://github.com/Ascandir/Ascandir---Character-Creator-v0.1.0/releases/latest/download/module.json
 ```
 
 Der Knopf **„Charakter erstellen“** erscheint oben in der Akteursliste.

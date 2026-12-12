@@ -1,5 +1,5 @@
 export const ID = "ascandir-dnd5e-character-creator";
-export const TITLE = "Ascandir - DnD5e Character Creator";
+export const TITLE = "Ascandir - Character Creator";
 
 /** Voreinstellung der SL-Konfiguration. */
 export const DEFAULTS = {
