@@ -24,10 +24,11 @@ export function registerSettings() {
   game.settings.register(ID, "theme", { scope: "client", config: false, type: String, default: "auto" });
   game.settings.register(ID, "uiLang", { scope: "client", config: false, type: String, default: "auto" });
   game.settings.register(ID, "playerSourceFilter", { scope: "client", config: false, type: Array, default: [] });
+  const t = (x) => { try { return tr(x); } catch (e) { return x; } };
   game.settings.registerMenu(ID, "configMenu", {
-    name: tr("Charaktercreator einrichten"),
-    label: tr("Einrichten"),
-    hint: tr("Quellen (5e.tools, Partnered, Kompendien), Würfelregeln, Bonustalent und Laden für den Charaktercreator festlegen."),
+    name: t("Charaktercreator einrichten"),
+    label: t("Einrichten"),
+    hint: t("Quellen (5e.tools, Partnered, Kompendien), Würfelregeln, Bonustalent und Laden für den Charaktercreator festlegen."),
     icon: "fa-solid fa-hat-wizard",
     type: CreatorSettings,
     restricted: true

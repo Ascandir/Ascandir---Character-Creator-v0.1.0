@@ -150,7 +150,7 @@ Hooks.on("preUpdateItem", (item, change, options, userId) => {
 });
 
 Hooks.once("ready", () => {
-  game.modules.get(ID).api = { open, levelUp, rebuild, openSettings: () => new CreatorSettings().render({ force: true }) };
+  game.modules.get(ID).api = { open, levelUp, rebuild, openSettings };
   game.socket.on(`module.${ID}`, onSocket);
   if (!game.user.isGM && getConfig().autoOpen && getConfig().allowPlayers && !game.user.character) setTimeout(open, 1500);
   console.log(`${ID} | v${game.modules.get(ID)?.version} bereit`);
@@ -207,6 +207,16 @@ Hooks.on("ascandirManager.register", (manager) => {
       const actor = canvas?.tokens?.controlled?.[0]?.actor ?? game.user.character;
       if (!actor) return notify.warn("Wähle einen Token aus oder weise dir einen Charakter zu.");
       levelUp(actor);
-    } }
-  ]);
+    } },
+    // Einrichten direkt (nur SL) – unabhängig davon, wie der Manager Einstellungsmenüs findet
+    { name: "setup", title: tr("Charaktercreator einrichten"), icon: "fa-solid fa-sliders", gm: true, onClick: () => openSettings() }
+  ], { hideMenus: true });
 });
+
+function openSettings() {
+  if (!game.user.isGM) return notify.warn("Nur der Spielleiter kann den Charaktercreator einrichten.");
+  try {
+    const p = new CreatorSettings().render({ force: true });
+    p?.catch?.((e) => { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); });
+  } catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
+}
