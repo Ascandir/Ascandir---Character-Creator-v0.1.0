@@ -13,7 +13,7 @@ import {
 } from "../rules.js";
 import { chosenEquipment, newState, clearChoices, baseScores, pointBuySpent, ensureRules, derive, spellBlocks, spellProblems, valueLabel } from "../state.js";
 import { chips, choiceHead, abilityChoice, sourceFilterBar, entityCard, sourceBadge, spellMeta, featCategoryLabel, abilityGrid } from "./widgets.js";
-import { rebuildCharacter, buildCharacter, applyLevelUp } from "../build.js";
+import { resetActor, rebuildCharacter, buildCharacter, applyLevelUp } from "../build.js";
 import { applyTheme } from "../settings.js";
 import { readActor, deriveLevelUp, mcRequirementProblem } from "../levelup.js";
 
@@ -1857,8 +1857,24 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   static async #onRestart() {
-    const ok = await confirmDialog({ window: { title: "Neu beginnen?" }, content: "<p>Alle bisherigen Eingaben werden verworfen.</p>", yes: { label: "Ja, neu beginnen" }, no: { label: "Abbrechen", default: true } });
-    if (!ok) return;
+    if (this.mode === "rebuild" && this.actor) {
+      const ok = await confirmDialog({
+        window: { title: "Charakter zurücksetzen?" },
+        content: `<p><strong>${esc(this.actor.name)}</strong> wird komplett zurückgesetzt – wie ein neuer Akteur:</p><p>Alle Gegenstände, Zauber, Merkmale, Klassen und Effekte werden gelöscht, Attribute, Übungen, Trefferpunkte, Geld und Erfahrung auf Anfang gesetzt.</p><p>Name, Bild, Token, Ordner und Zugriffsrechte bleiben. Das lässt sich nicht rückgängig machen.</p>`,
+        yes: { label: "Ja, zurücksetzen" }, no: { label: "Abbrechen", default: true }
+      });
+      if (!ok) return;
+      try {
+        await resetActor(this.actor);
+        notify.info(`${this.actor.name} wurde zurückgesetzt.`);
+      } catch (e) {
+        console.error(e);
+        return notify.error(`Zurücksetzen fehlgeschlagen: ${e.message}`, { permanent: true });
+      }
+    } else {
+      const ok = await confirmDialog({ window: { title: "Neu beginnen?" }, content: "<p>Alle bisherigen Eingaben werden verworfen.</p>", yes: { label: "Ja, neu beginnen" }, no: { label: "Abbrechen", default: true } });
+      if (!ok) return;
+    }
     this.cstate = newState(this.#stateSettings());
     if (this.mode === "rebuild" && this.actor) this.#prefillFromActor();
     this.step = "name";

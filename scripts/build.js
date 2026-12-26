@@ -788,6 +788,19 @@ export async function rebuildCharacter(app, d, actor) {
   return game.actors.get(actor.id);
 }
 
+/**
+ * Akteur komplett zurücksetzen (wie neu angelegt): alle Items und Effekte löschen, Systemdaten auf die
+ * dnd5e-Standardwerte. Name, Bild, Token, Ordner, Rechte und Flags anderer Module bleiben.
+ */
+export async function resetActor(actor) {
+  if (!actor?.isOwner) throw new Error("Keine Berechtigung für diesen Charakter.");
+  const fresh = new Actor.implementation({ name: actor.name, type: actor.type }).toObject();
+  if (actor.items.size) await actor.deleteEmbeddedDocuments("Item", actor.items.map((i) => i.id));
+  if (actor.effects.size) await actor.deleteEmbeddedDocuments("ActiveEffect", actor.effects.map((e) => e.id));
+  await actor.update({ system: fresh.system }, { recursive: false, diff: false });
+  return actor;
+}
+
 async function rebuildLocal(actor, data) {
   const remove = actor.items.filter((i) => REBUILD_TYPES.has(i.type)).map((i) => i.id);
   if (remove.length) await actor.deleteEmbeddedDocuments("Item", remove);
