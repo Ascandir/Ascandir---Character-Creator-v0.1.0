@@ -13,7 +13,7 @@ import {
 } from "../rules.js";
 import { chosenEquipment, newState, clearChoices, baseScores, pointBuySpent, ensureRules, derive, spellBlocks, spellProblems, valueLabel } from "../state.js";
 import { chips, choiceHead, abilityChoice, sourceFilterBar, entityCard, sourceBadge, spellMeta, featCategoryLabel, abilityGrid } from "./widgets.js";
-import { buildCharacter, applyLevelUp } from "../build.js";
+import { rebuildCharacter, buildCharacter, applyLevelUp } from "../build.js";
 import { applyTheme } from "../settings.js";
 import { readActor, deriveLevelUp, mcRequirementProblem } from "../levelup.js";
 
@@ -62,6 +62,19 @@ export class CharacterCreator extends ApplicationV2 {
   static #show(app) {
     if (app.rendered && app.element) { try { app.bringToFront?.(); } catch (e) { /* egal */ } return; }
     app.render({ force: true }).catch((e) => reportError(e));
+  }
+
+  static #rebuilds = new Map();
+
+  /** Vorhandenen Akteur (z. B. Platzhalter) mit dem Creator neu aufbauen – Grundlagen ab Stufe 1. */
+  static rebuild(actor) {
+    let app = this.#rebuilds.get(actor.id);
+    if (!app) {
+      app = new CharacterCreator({ id: `ascandir-rebuild-${actor.id}`, window: { title: `Charakter anpassen: ${actor.name}`, icon: "fa-solid fa-user-pen" } }, { mode: "rebuild", actor });
+      this.#rebuilds.set(actor.id, app);
+    }
+    CharacterCreator.#show(app);
+    return app;
   }
 
   static forgetLevelUp(actorId) { this.#levelUps.delete(actorId); }
@@ -125,8 +138,10 @@ export class CharacterCreator extends ApplicationV2 {
     this.mode = mode;
     this.actor = actor;
     this.lu = null;
-    const draft = mode === "create" ? game.user.getFlag(ID, "draft") : null;
+    this.draftKey = mode === "create" ? "draft" : mode === "rebuild" ? `draft-${actor?.id}` : null;
+    const draft = this.draftKey ? game.user.getFlag(ID, this.draftKey) : null;
     this.cstate = draft?.version === 1 ? foundry.utils.mergeObject(newState(this.#stateSettings()), draft.state, { inplace: false }) : newState(this.#stateSettings());
+    if (mode === "rebuild" && !draft && actor) this.#prefillFromActor();
     this.step = mode === "levelup" ? "lu-class" : (draft?.step ?? "name");
     this.openCard = {};
     this.search = "";
@@ -140,6 +155,15 @@ export class CharacterCreator extends ApplicationV2 {
     this.ft = null;
     this.fluffCache = new Map();
     this.more = new Set();
+  }
+
+  /** Vorbelegen beim Neuaufbau: Name, Bild und – falls vorhanden – Stufe des Platzhalters. */
+  #prefillFromActor() {
+    const actor = this.actor;
+    this.cstate.name = actor.name ?? "";
+    if (actor.img && !/mystery-man|icons\/svg\//.test(actor.img)) this.cstate.img = actor.img;
+    const lvl = Number(actor.system?.details?.level ?? 0);
+    if (lvl > 0) this.cstate.startLevel = Math.min(lvl, this.cfg.maxLevel);
   }
 
   #stateSettings() {
@@ -321,7 +345,9 @@ export class CharacterCreator extends ApplicationV2 {
           ${isLast
             ? (this.mode === "levelup"
               ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-arrow-up-right-dots"></i> Aufstieg abschließen</button>`
-              : `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-feather-pointed"></i> Charakter erstellen</button>`)
+              : this.mode === "rebuild"
+                ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-user-pen"></i> Charakter übernehmen</button>`
+                : `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-feather-pointed"></i> Charakter erstellen</button>`)
             : `<button type="button" class="cc-btn primary" data-action="next" ${missing.length ? "data-blocked=\"1\"" : ""}>Weiter <i class="fa-solid fa-arrow-right"></i></button>`}
         </footer>
       </section>
@@ -432,9 +458,9 @@ export class CharacterCreator extends ApplicationV2 {
   }
 
   #save() {
-    if (this.mode !== "create") return;
+    if (!this.draftKey) return;
     clearTimeout(this._saveT);
-    this._saveT = setTimeout(() => game.user.setFlag(ID, "draft", { version: 1, step: this.step, state: this.cstate }).catch(() => {}), 600);
+    this._saveT = setTimeout(() => game.user.setFlag(ID, this.draftKey, { version: 1, step: this.step, state: this.cstate }).catch(() => {}), 600);
   }
 
   async #rerender() { this.#save(); await this.render(); }
@@ -1814,9 +1840,10 @@ export class CharacterCreator extends ApplicationV2 {
     const ok = await confirmDialog({ window: { title: "Neu beginnen?" }, content: "<p>Alle bisherigen Eingaben werden verworfen.</p>", yes: { label: "Ja, neu beginnen" }, no: { label: "Abbrechen", default: true } });
     if (!ok) return;
     this.cstate = newState(this.#stateSettings());
+    if (this.mode === "rebuild" && this.actor) this.#prefillFromActor();
     this.step = "name";
     this.openCard = {};
-    await game.user.unsetFlag(ID, "draft");
+    await game.user.unsetFlag(ID, this.draftKey ?? "draft");
     await this.render();
   }
 
@@ -1837,12 +1864,20 @@ export class CharacterCreator extends ApplicationV2 {
       });
       if (!ok) return;
     }
+    if (this.mode === "rebuild") {
+      const ok = await confirmDialog({
+        window: { title: "Charakter anpassen" },
+        content: `<p><strong>${esc(this.actor.name)}</strong> wird neu aufgebaut.</p><p>Ersetzt werden: Klasse, Unterklasse, Spezies, Hintergrund, Talente &amp; Merkmale, Zauber, Attribute, Übungen und Sprachen.</p><p>Das Inventar bleibt erhalten, neue Startausrüstung kommt dazu.</p>`,
+        yes: { label: "Charakter übernehmen" }, no: { label: "Abbrechen", default: true }
+      });
+      if (!ok) return;
+    }
     const btn = this.element.querySelector('[data-action="create"]');
-    if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Wird erstellt …`; }
+    if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${this.mode === "rebuild" ? "Wird übernommen …" : "Wird erstellt …"}`; }
     try {
-      const actor = await buildCharacter(this, d);
+      const actor = this.mode === "rebuild" ? await rebuildCharacter(this, d, this.actor) : await buildCharacter(this, d);
       if (actor) {
-        await game.user.unsetFlag(ID, "draft");
+        await game.user.unsetFlag(ID, this.draftKey ?? "draft");
         notify.info(`${actor.name} wurde erstellt!`);
         this.cstate = newState(this.#stateSettings());
         this.step = "name";

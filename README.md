@@ -65,3 +65,8 @@ Der Knopf **„Charakter erstellen“** erscheint oben in der Akteursliste.
 - **Charakterbogen:** Das Zauberwirken der Klasse ist nach dem Erstellen/Aufstieg als Haupt-Zauberwirken markiert.
 - **SL-Einstellung (Regeln):** „Stufenaufstieg im dnd5e-Charakterbogen durch diesen Aufstieg ersetzen“ – erhöht man im normalen Bogen die Klassenstufe, öffnet sich stattdessen der Ascandir-Aufstieg mit der Klasse vorausgewählt.
 - **Kleine Fenster:** Der Inhalt springt beim Zuweisen von Attributen nicht mehr nach oben; Laden und Schrittleiste passen sich schmalen Fenstern an.
+
+## Neu in 0.7.0
+
+- **Charakter anpassen (Grundlagen):** Im ⋮-Menü oben im Charakterbogen und im Rechtsklick-Menü der Akteursliste. Öffnet den Creator für einen vorhandenen Akteur (z. B. einen Platzhalter des SL), Name, Bild und Stufe sind vorbelegt. Beim Übernehmen werden Klasse, Unterklasse, Spezies, Hintergrund, Talente/Merkmale, Zauber, Attribute, Übungen und Sprachen ersetzt; das Inventar bleibt, neue Startausrüstung kommt dazu.
+- Spieler dürfen eigene Platzhalter ohne Klasse immer vervollständigen. Charaktere mit Klasse nur, wenn der SL „Spieler dürfen auch Charaktere mit Klasse neu aufbauen“ (Reiter Regeln) anhakt. Der SL darf immer.

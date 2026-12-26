@@ -761,8 +761,86 @@ async function createLocal(data, userId, assign = true) {
   return actor;
 }
 
+/* -------------------------------------------- */
+/*  Vorhandenen Akteur neu aufbauen             */
+/* -------------------------------------------- */
+
+/** Item-Arten, die beim Neuaufbau ersetzt werden (Inventar bleibt). */
+const REBUILD_TYPES = new Set(["class", "subclass", "race", "background", "feat", "spell"]);
+
+/**
+ * Einen vorhandenen Akteur (z. B. Platzhalter des SL) mit den Daten aus dem Creator neu aufbauen.
+ * Klasse, Unterklasse, Spezies, Hintergrund, Talente/Merkmale und Zauber werden ersetzt, Attribute/Übungen/Sprachen neu gesetzt.
+ * Inventar (Waffen, Rüstung, Ausrüstung, Behälter, Beute …) bleibt erhalten; neue Startausrüstung kommt dazu.
+ */
+export async function rebuildCharacter(app, d, actor) {
+  const data = await assemble(app, d);
+  if (actor.isOwner) return rebuildLocal(actor, data);
+  const gm = game.users.activeGM;
+  if (!gm) throw new Error("Es ist kein Spielleiter online. Der Charakter kann erst angepasst werden, wenn ein SL eingeloggt ist.");
+  const requestId = rid();
+  const result = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(requestId); reject(new Error("Der Spielleiter hat nicht geantwortet.")); }, 60000);
+    pending.set(requestId, { resolve: (r) => { clearTimeout(timer); resolve(r); }, reject });
+    game.socket.emit(`module.${ID}`, { action: "rebuild", requestId, userId: game.user.id, actorId: actor.id, data, gmId: gm.id });
+  });
+  if (result.error) throw new Error(result.error);
+  return game.actors.get(actor.id);
+}
+
+async function rebuildLocal(actor, data) {
+  const remove = actor.items.filter((i) => REBUILD_TYPES.has(i.type)).map((i) => i.id);
+  if (remove.length) await actor.deleteEmbeddedDocuments("Item", remove);
+  const isDefault = (img) => !img || /mystery-man|icons\/svg\//.test(img);
+  const sys = data.system;
+  const upd = {
+    name: data.name || actor.name,
+    "system.abilities": sys.abilities,
+    "system.skills": sys.skills,
+    "system.tools": sys.tools,
+    "system.attributes.hp.value": sys.attributes.hp.value,
+    "system.attributes.hp.temp": 0,
+    "system.attributes.movement.speeds": sys.attributes.movement.speeds,
+    "system.attributes.senses.ranges": sys.attributes.senses.ranges,
+    "system.traits.size": sys.traits.size,
+    "system.traits.languages": sys.traits.languages,
+    "system.traits.weaponProf": sys.traits.weaponProf,
+    "system.traits.armorProf": sys.traits.armorProf,
+    "system.traits.dr.value": sys.traits.dr.value,
+    "system.details.race": null,
+    "system.details.background": null,
+    "system.details.originalClass": "",
+    [`flags.${ID}.rebuilt`]: Date.now(),
+    [`flags.${ID}.version`]: game.modules.get(ID)?.version
+  };
+  if (sys.attributes.spellcasting) upd["system.attributes.spellcasting"] = sys.attributes.spellcasting;
+  // Geld nur setzen, wenn der Creator welches vergibt – sonst bleibt das Geld des Platzhalters
+  const cp = Object.values(sys.currency ?? {}).some((v) => Number(v) > 0);
+  if (cp) upd["system.currency"] = sys.currency;
+  if (data.img && (!isDefault(data.img) || isDefault(actor.img))) upd.img = data.img;
+  upd["prototypeToken.name"] = upd.name;
+  if (isDefault(actor.prototypeToken?.texture?.src) && !isDefault(data.img)) upd["prototypeToken.texture.src"] = data.img;
+  await actor.update(upd);
+  if (data.items?.length) await actor.createEmbeddedDocuments("Item", data.items, { keepId: true });
+  await linkDetails(actor);
+  return actor;
+}
+
 /** Socket-Handler (in main.js registriert). */
 export async function onSocket(msg) {
+  if (msg.action === "rebuild" && game.user.isGM && msg.gmId === game.user.id) {
+    try {
+      const actor = game.actors.get(msg.actorId);
+      const user = game.users.get(msg.userId);
+      if (!actor || !user || !actor.testUserPermission(user, "OWNER")) throw new Error("Keine Berechtigung für diesen Charakter.");
+      await rebuildLocal(actor, msg.data);
+      game.socket.emit(`module.${ID}`, { action: "created", requestId: msg.requestId, userId: msg.userId, actorId: actor.id });
+    } catch (e) {
+      console.error(e);
+      game.socket.emit(`module.${ID}`, { action: "created", requestId: msg.requestId, userId: msg.userId, error: e.message });
+    }
+    return;
+  }
   if (msg.action === "create" && game.user.isGM && msg.gmId === game.user.id) {
     try {
       const cfg = (await import("./config.js")).getConfig();

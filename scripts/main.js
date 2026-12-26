@@ -20,6 +20,21 @@ function levelUp(actor, opts = {}) {
   catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
 
+/** Neu aufbauen: SL immer; Spieler bei eigenen Platzhaltern ohne Klasse – mit Klasse nur, wenn der SL es erlaubt. */
+function canRebuild(actor) {
+  if (actor?.documentName !== "Actor" || actor.type !== "character" || !actor.isOwner) return false;
+  if (game.user.isGM) return true;
+  const cfg = getConfig();
+  if (!cfg.allowPlayers) return false;
+  return cfg.allowRebuild || !actor.items.some((i) => i.type === "class");
+}
+
+function rebuild(actor) {
+  if (!canRebuild(actor)) return notify.warn("Du darfst diesen Charakter nicht neu aufbauen.");
+  try { return CharacterCreator.rebuild(actor); }
+  catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
+}
+
 function open() {
   if (!canUse()) return notify.warn("Der Spielleiter hat den Charaktercreator für Spieler deaktiviert.");
   try { return CharacterCreator.open(); }
@@ -135,7 +150,7 @@ Hooks.on("preUpdateItem", (item, change, options, userId) => {
 });
 
 Hooks.once("ready", () => {
-  game.modules.get(ID).api = { open, levelUp, openSettings: () => new CreatorSettings().render({ force: true }) };
+  game.modules.get(ID).api = { open, levelUp, rebuild, openSettings: () => new CreatorSettings().render({ force: true }) };
   game.socket.on(`module.${ID}`, onSocket);
   if (!game.user.isGM && getConfig().autoOpen && getConfig().allowPlayers && !game.user.character) setTimeout(open, 1500);
   console.log(`${ID} | v${game.modules.get(ID)?.version} bereit`);
@@ -157,6 +172,10 @@ Hooks.on("renderActorDirectory", (app, html) => {
 /** Charakterbogen (ApplicationV2): Eintrag „Stufenaufstieg“ im ⋮-Menü. */
 Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
   const actor = app.document ?? app.actor;
+  if (canRebuild(actor) && !controls.some((c) => c.action === "ascandirRebuild")) {
+    if (app.options?.actions && !app.options.actions.ascandirRebuild) app.options.actions.ascandirRebuild = () => rebuild(actor);
+    controls.push({ action: "ascandirRebuild", icon: "fa-solid fa-user-pen", label: tr("Charakter anpassen (Grundlagen)"), onClick: () => rebuild(actor) });
+  }
   if (!canLevelUp(actor)) return;
   if (controls.some((c) => c.action === "ascandirLevelUp")) return;
   if (app.options?.actions && !app.options.actions.ascandirLevelUp) app.options.actions.ascandirLevelUp = () => levelUp(actor);
@@ -165,6 +184,13 @@ Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
 
 /** Rechtsklick in der Akteursliste. */
 Hooks.on("getActorContextOptions", (app, options) => {
+  const actorOf = (li) => game.actors.get((li instanceof HTMLElement ? li : li[0])?.dataset?.entryId);
+  options.push({
+    name: tr("Charakter anpassen (Grundlagen)"),
+    icon: '<i class="fa-solid fa-user-pen"></i>',
+    condition: (li) => canRebuild(actorOf(li)),
+    callback: (li) => rebuild(actorOf(li))
+  });
   options.push({
     name: tr("Stufenaufstieg"),
     icon: '<i class="fa-solid fa-arrow-up-right-dots"></i>',
