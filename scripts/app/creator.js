@@ -66,6 +66,24 @@ export class CharacterCreator extends ApplicationV2 {
 
   static #rebuilds = new Map();
 
+  /** Der SL hat die Einstellungen geändert: alle Creator-Fenster laden Regeln und Quellen neu. */
+  static onConfigChanged() {
+    const apps = [this.#instance, ...this.#levelUps.values(), ...this.#rebuilds.values()].filter(Boolean);
+    for (const app of apps) app.#reloadConfig();
+  }
+
+  #reloadConfig() {
+    this._loadGen = (this._loadGen ?? 0) + 1;
+    this.cfg = getConfig();
+    this.catalog = null;
+    this.ft = null;
+    this.loading = null;
+    if (this.rendered) {
+      notify.info("Der Spielleiter hat die Einstellungen des Charaktercreators geändert – die Inhalte werden neu geladen.");
+      this.render().catch(() => {});
+    }
+  }
+
   /** Vorhandenen Akteur (z. B. Platzhalter) mit dem Creator neu aufbauen – Grundlagen ab Stufe 1. */
   static rebuild(actor) {
     let app = this.#rebuilds.get(actor.id);
@@ -181,13 +199,15 @@ export class CharacterCreator extends ApplicationV2 {
   /* -------------------------------------------- */
 
   async #load() {
-    const progress = (text, f) => { this.loading = { text, f }; this.#updateLoading(); };
+    const gen = this._loadGen = (this._loadGen ?? 0) + 1;
+    const progress = (text, f) => { if (gen !== this._loadGen) return; this.loading = { text, f }; this.#updateLoading(); };
     try {
       let ft = null;
       if (this.cfg.use5et) ft = await getFiveTools(this.cfg, progress);
       const packEntries = this.cfg.packs.length ? await loadPackEntries(this.cfg.packs, { progress }) : [];
       let shopPack = [];
       if (["pack", "both"].includes(this.cfg.shopMode) && this.cfg.shopPacks.length) shopPack = await loadPackEntries(this.cfg.shopPacks, { progress, forShop: true });
+      if (gen !== this._loadGen) return; // Einstellungen haben sich während des Ladens geändert
       this.ft = ft;
       this.catalog = new Catalog(ft, packEntries, { sources: new Set(this.cfg.sources), brewSources: ft?.db?.brewSources ?? new Set() });
       this.shopPackItems = shopPack.map((e) => ({ ...e, category: packShopCategory(e), subtype: itemSubtypePack(e) }));

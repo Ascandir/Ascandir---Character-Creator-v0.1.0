@@ -20,7 +20,14 @@ export function applyTheme(el) {
 }
 
 export function registerSettings() {
-  game.settings.register(ID, "config", { scope: "world", config: false, type: Object, default: foundry.utils.deepClone(DEFAULTS), onChange: () => clearCache() });
+  game.settings.register(ID, "config", {
+    scope: "world", config: false, type: Object, default: foundry.utils.deepClone(DEFAULTS),
+    onChange: () => {
+      clearCache();
+      // Offene oder schon einmal geöffnete Creator-Fenster bei allen Spielern auf die neuen Quellen umstellen
+      import("./app/creator.js").then((m) => m.CharacterCreator.onConfigChanged()).catch((e) => console.warn(`${ID} |`, e));
+    }
+  });
   game.settings.register(ID, "theme", { scope: "client", config: false, type: String, default: "auto" });
   game.settings.register(ID, "uiLang", { scope: "client", config: false, type: String, default: "auto" });
   game.settings.register(ID, "playerSourceFilter", { scope: "client", config: false, type: Array, default: [] });

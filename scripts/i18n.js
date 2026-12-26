@@ -280,6 +280,7 @@ const PHRASES = {
   "5e.tools-Daten (leer = Standard)": "5e.tools data (empty = default)", "5e.tools-Bilder (leer = Standard)": "5e.tools images (empty = default)",
   "Partnered/Homebrew-Archiv (leer = Standard)": "Partnered/homebrew archive (empty = default)", "Stufenaufstieg ": "Level up ",
   "Charaktercreator einrichten": "Set up character creator",
+  "Der Spielleiter hat die Einstellungen des Charaktercreators geändert – die Inhalte werden neu geladen.": "The GM changed the character creator settings – content is being reloaded.",
   "Nur der Spielleiter kann den Charaktercreator einrichten.": "Only the GM can set up the character creator.",
   "Charakter anpassen (Grundlagen)": "Adjust character (basics)", "Charakter anpassen": "Adjust character", "Charakter übernehmen": "Apply character",
   "Wird übernommen …": "Applying …", "Du darfst diesen Charakter nicht neu aufbauen.": "You may not rebuild this character.",
