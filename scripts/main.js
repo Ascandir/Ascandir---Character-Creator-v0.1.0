@@ -29,8 +29,17 @@ function canRebuild(actor) {
   return cfg.allowRebuild || !actor.items.some((i) => i.type === "class");
 }
 
+/** Eintrag im Menü zeigen: SL immer; Spieler bei eigenen Charakteren, wenn der Creator für Spieler freigegeben ist. */
+function showRebuild(actor) {
+  if (actor?.documentName !== "Actor" || actor.type !== "character" || !actor.isOwner) return false;
+  return game.user.isGM || !!getConfig().allowPlayers;
+}
+
 function rebuild(actor) {
-  if (!canRebuild(actor)) return notify.warn("Du darfst diesen Charakter nicht neu aufbauen.");
+  if (!canRebuild(actor)) {
+    if (showRebuild(actor)) return notify.warn("Dieser Charakter hat schon eine Klasse. Dein Spielleiter muss in den Creator-Einstellungen (Reiter Regeln) „Spieler dürfen auch Charaktere mit Klasse neu aufbauen“ erlauben.", { permanent: true });
+    return notify.warn("Du darfst diesen Charakter nicht neu aufbauen.");
+  }
   try { return CharacterCreator.rebuild(actor); }
   catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
@@ -172,7 +181,7 @@ Hooks.on("renderActorDirectory", (app, html) => {
 /** Charakterbogen (ApplicationV2): Eintrag „Stufenaufstieg“ im ⋮-Menü. */
 Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
   const actor = app.document ?? app.actor;
-  if (canRebuild(actor) && !controls.some((c) => c.action === "ascandirRebuild")) {
+  if (showRebuild(actor) && !controls.some((c) => c.action === "ascandirRebuild")) {
     if (app.options?.actions && !app.options.actions.ascandirRebuild) app.options.actions.ascandirRebuild = () => rebuild(actor);
     controls.push({ action: "ascandirRebuild", icon: "fa-solid fa-user-pen", label: tr("Charakter anpassen (Grundlagen)"), onClick: () => rebuild(actor) });
   }
@@ -188,7 +197,7 @@ Hooks.on("getActorContextOptions", (app, options) => {
   options.push({
     name: tr("Charakter anpassen (Grundlagen)"),
     icon: '<i class="fa-solid fa-user-pen"></i>',
-    condition: (li) => canRebuild(actorOf(li)),
+    condition: (li) => showRebuild(actorOf(li)),
     callback: (li) => rebuild(actorOf(li))
   });
   options.push({

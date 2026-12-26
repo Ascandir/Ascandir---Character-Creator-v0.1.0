@@ -283,6 +283,7 @@ const PHRASES = {
   "5e.tools-Daten (leer = Standard)": "5e.tools data (empty = default)", "5e.tools-Bilder (leer = Standard)": "5e.tools images (empty = default)",
   "Partnered/Homebrew-Archiv (leer = Standard)": "Partnered/homebrew archive (empty = default)", "Stufenaufstieg ": "Level up ",
   "Charaktercreator einrichten": "Set up character creator",
+  "Dieser Charakter hat schon eine Klasse. Dein Spielleiter muss in den Creator-Einstellungen (Reiter Regeln) „Spieler dürfen auch Charaktere mit Klasse neu aufbauen“ erlauben.": "This character already has a class. Your GM has to allow “Players may also rebuild characters that already have a class” in the creator settings (Rules tab).",
   "Charakter zurücksetzen?": "Reset character?", "Ja, zurücksetzen": "Yes, reset",
   "Alle Gegenstände, Zauber, Merkmale, Klassen und Effekte werden gelöscht, Attribute, Übungen, Trefferpunkte, Geld und Erfahrung auf Anfang gesetzt.": "All items, spells, features, classes and effects are deleted; abilities, proficiencies, hit points, money and experience are reset.",
   "Name, Bild, Token, Ordner und Zugriffsrechte bleiben. Das lässt sich nicht rückgängig machen.": "Name, image, token, folder and permissions stay. This cannot be undone.",
