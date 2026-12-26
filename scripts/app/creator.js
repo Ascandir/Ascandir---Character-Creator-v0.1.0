@@ -22,9 +22,9 @@ const lc = (s) => String(s ?? "").toLowerCase();
 
 export const STEPS = [
   { id: "name", label: "Name & Bild", icon: "fa-signature", hint: "Wie heißt dein Held?" },
-  { id: "stats", label: "Attribute", icon: "fa-dice-d20", hint: "Stärke, Geschick & Co." },
   { id: "race", label: "Rasse / Spezies", icon: "fa-people-group", hint: "Deine Herkunft" },
   { id: "background", label: "Hintergrund", icon: "fa-scroll", hint: "Was hast du früher gemacht?" },
+  { id: "stats", label: "Attribute", icon: "fa-dice-d20", hint: "Stärke, Geschick & Co." },
   { id: "class", label: "Klasse", icon: "fa-shield-halved", hint: "Dein Beruf als Abenteurer" },
   { id: "feats", label: "Talente", icon: "fa-star", hint: "Bonustalent auf Stufe 1" },
   { id: "spells", label: "Zauber", icon: "fa-wand-sparkles", hint: "Deine Magie" },

@@ -64,8 +64,17 @@ export function pointBuySpent(base) {
 
 export function valueLabel(type, v) {
   switch (type) {
-    case "skill": case "expertise": return SKILL_BY_KEY[v]?.label ?? v;
-    case "tool": return TOOL_BY_KEY[v]?.label ?? (globalThis.CONFIG?.DND5E?.tools?.[v]?.label) ?? String(v).replace(/^custom:/, "");
+    case "skill": case "expertise": {
+      // Mit dem Attribut, über das die Fertigkeit läuft, z. B. „Wahrnehmung (WEI)“
+      const sk = SKILL_BY_KEY[v];
+      const ab = sk?.ability ?? globalThis.CONFIG?.DND5E?.skills?.[v]?.ability;
+      return sk ? `${sk.label}${ab ? ` (${ABILITY_SHORT[ab]})` : ""}` : v;
+    }
+    case "tool": {
+      const base = TOOL_BY_KEY[v]?.label ?? (globalThis.CONFIG?.DND5E?.tools?.[v]?.label) ?? String(v).replace(/^custom:/, "");
+      const ab = globalThis.CONFIG?.DND5E?.tools?.[v]?.ability;
+      return ab && ABILITY_SHORT[ab] ? `${base} (${ABILITY_SHORT[ab]})` : base;
+    }
     case "language": return LANG_BY_KEY[v]?.label ?? String(v).replace(/^custom:/, "");
     case "armor": return ARMOR_LABEL[v] ?? v;
     case "weapon": return WEAPON_LABEL[v] ?? v;
