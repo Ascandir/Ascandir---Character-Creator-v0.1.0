@@ -20,24 +20,23 @@ function levelUp(actor, opts = {}) {
   catch (e) { console.error(`${ID} |`, e); notify.error(`Charaktercreator: ${e.message}`, { permanent: true }); }
 }
 
-/** Neu aufbauen: SL immer; Spieler bei eigenen Platzhaltern ohne Klasse – mit Klasse nur, wenn der SL es erlaubt. */
+/** Neu aufbauen: SL immer; Spieler bei eigenen Charakteren, solange der SL es nicht abschaltet. */
 function canRebuild(actor) {
   if (actor?.documentName !== "Actor" || actor.type !== "character" || !actor.isOwner) return false;
   if (game.user.isGM) return true;
   const cfg = getConfig();
   if (!cfg.allowPlayers) return false;
-  return cfg.allowRebuild || !actor.items.some((i) => i.type === "class");
+  return cfg.playerRebuild !== false;
 }
 
 /** Eintrag im Menü zeigen: SL immer; Spieler bei eigenen Charakteren, wenn der Creator für Spieler freigegeben ist. */
 function showRebuild(actor) {
   if (actor?.documentName !== "Actor" || actor.type !== "character" || !actor.isOwner) return false;
-  return game.user.isGM || !!getConfig().allowPlayers;
+  return canRebuild(actor);
 }
 
 function rebuild(actor) {
   if (!canRebuild(actor)) {
-    if (showRebuild(actor)) return notify.warn("Dieser Charakter hat schon eine Klasse. Dein Spielleiter muss in den Creator-Einstellungen (Reiter Regeln) „Spieler dürfen auch Charaktere mit Klasse neu aufbauen“ erlauben.", { permanent: true });
     return notify.warn("Du darfst diesen Charakter nicht neu aufbauen.");
   }
   try { return CharacterCreator.rebuild(actor); }

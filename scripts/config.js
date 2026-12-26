@@ -24,7 +24,7 @@ export const DEFAULTS = {
   luHp: { max: true, avg: true, roll: true },
   allowLevelUp: true,
   replaceSheetLevelUp: false,
-  allowRebuild: false,
+  playerRebuild: true,
   allowMulticlass: true,
   mcPrereq: true,
   shopMode: "5et",
