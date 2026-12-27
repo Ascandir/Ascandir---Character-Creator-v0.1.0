@@ -473,6 +473,9 @@ export class CharacterCreator extends ApplicationV2 {
     const q = lc(this.search).trim();
     this.element?.querySelectorAll(".cc-searchable [data-search]").forEach((el) => {
       if (el.tagName === "INPUT") return;
+      // Auswahl-Blöcke ohne eigenes Suchfeld nicht filtern (außer bei Zaubern mit der Suchleiste oben)
+      const block = el.closest(".cc-choice");
+      if (block && this.step !== "spells" && !block.querySelector("input[data-search]")) { el.hidden = false; return; }
       el.hidden = !!q && !el.dataset.search.includes(q);
     });
   }
@@ -1657,6 +1660,8 @@ export class CharacterCreator extends ApplicationV2 {
   static async #onSelect(ev, target) {
     const { kind, uid } = target.dataset;
     const s = this.cstate;
+    // Suche diente zum Finden des Eintrags – danach leeren, sonst filtert sie die Wahlen darunter (z. B. Kampfstile) weg
+    this.search = "";
     if (kind === "race") { if (s.race.uid !== uid) { s.race = { uid, sub: null }; clearChoices(s, "race"); } this.openCard.race = uid; }
     else if (kind === "subrace") { if (s.race.sub !== uid) { s.race.sub = uid; clearChoices(s, "race"); } }
     else if (kind === "background") { if (s.background.uid !== uid) { s.background = { uid }; clearChoices(s, "bg"); s.equip.bg = { mode: "equip", rows: {}, picks: {}, gold: null }; } this.openCard.background = uid; }

@@ -273,6 +273,17 @@ export function pushItemChoice(c, ic, L, prefix = null) {
   let n = 0;
   for (const [lv, cnt] of Object.entries(ic.counts ?? {})) if (Number(lv) <= L) n += cnt;
   if (!n) return;
+  // dnd5e 2024: Auswahl ohne feste Liste, nur „irgendein Talent dieser Art“ (z. B. Kampfstil) → normale Talent-Auswahl
+  const FEAT_SUB = { fightingStyle: "FS", epicBoon: "EB", origin: "O", general: "G", eldritchInvocation: null };
+  if (!(ic.pool ?? []).length && (ic.type ?? "feat") === "feat") {
+    const sub = ic.restriction?.subtype;
+    const code = sub ? FEAT_SUB[sub] : undefined;
+    if (code) {
+      c.choices.push({ id: `${prefix ?? c.key}:ic:${ic.id}`, type: "feat", label: ic.title, count: n, categories: [code], classFeat: true });
+      return;
+    }
+    return; // leere Liste ohne erkennbare Art – nichts auswählbar, im Bogen per Drag & Drop nachtragen
+  }
   c.choices.push({ id: `${prefix ?? c.key}:ic:${ic.id}`, type: "itemChoice", label: ic.title, count: n, pool: ic.pool, itemType: ic.type });
 }
 
