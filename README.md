@@ -70,3 +70,10 @@ Der Knopf **„Charakter erstellen“** erscheint oben in der Akteursliste.
 
 - **Charakter anpassen (Grundlagen):** Im ⋮-Menü oben im Charakterbogen und im Rechtsklick-Menü der Akteursliste. Öffnet den Creator für einen vorhandenen Akteur (z. B. einen Platzhalter des SL), Name, Bild und Stufe sind vorbelegt. Beim Übernehmen werden Klasse, Unterklasse, Spezies, Hintergrund, Talente/Merkmale, Zauber, Attribute, Übungen und Sprachen ersetzt; das Inventar bleibt, neue Startausrüstung kommt dazu.
 - Spieler dürfen eigene Platzhalter ohne Klasse immer vervollständigen. Charaktere mit Klasse nur, wenn der SL „Spieler dürfen auch Charaktere mit Klasse neu aufbauen“ (Reiter Regeln) anhakt. Der SL darf immer.
+
+## Neu in 0.8.0 – neues Ascandir-Design
+
+- Dunkles, ruhiges Design passend zum Ascandir Manager (Ascandir-Gold als einzige Akzentfarbe). „Design: hell“ zeigt weiterhin das Pergament.
+- Zwei Ansichten, umschaltbar über „Ansicht: Folio / Fokus“ (merkt sich jeder Spieler selbst):
+  - **Folio:** Links der Charakterbogen als Navigation (Attribute, Schritte mit Stand und offenen Punkten, Fertigkeiten, Talente, TP/Übung/Geld), rechts die aktuelle Entscheidung.
+  - **Fokus:** Oben ein Fortschrittsbalken, in der Mitte immer nur eine Frage (z. B. Klasse → Fertigkeiten → Kampfstil → Startausrüstung) mit großen Auswahlkarten, unten eine Kurzübersicht.

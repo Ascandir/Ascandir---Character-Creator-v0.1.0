@@ -144,6 +144,7 @@ export class CharacterCreator extends ApplicationV2 {
       luPick: CharacterCreator.#onLuPick,
       luHp: CharacterCreator.#onLuHp,
       theme: CharacterCreator.#onTheme,
+      layout: CharacterCreator.#onLayout,
       spellSchool: CharacterCreator.#onSpellSchool,
       lang: CharacterCreator.#onLang,
       swap: CharacterCreator.#onSwap
@@ -345,34 +346,137 @@ export class CharacterCreator extends ApplicationV2 {
     const body = this.#renderStep(this.step, d);
     const missing = d.problems.filter((p) => p.step === this.step && p.severity === "error");
     const isLast = idx === steps.length - 1;
+    const cur = ALL_STEPS.find((s) => s.id === this.step);
+    const nextStep = steps[idx + 1];
+    const finishBtn = this.mode === "levelup"
+      ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-arrow-up-right-dots"></i> Aufstieg abschließen</button>`
+      : this.mode === "rebuild"
+        ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-user-pen"></i> Charakter übernehmen</button>`
+        : `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-feather-pointed"></i> Charakter erstellen</button>`;
+    const nextBtn = isLast ? finishBtn
+      : `<button type="button" class="cc-btn primary" data-action="next" ${missing.length ? "data-blocked=\"1\"" : ""}><span class="cc-next-label">Weiter${nextStep ? `: ${esc(nextStep.label)}` : ""}</span> <i class="fa-solid fa-arrow-right"></i></button>`;
+    const prevBtn = `<button type="button" class="cc-btn" data-action="prev" ${idx === 0 && !(this.#layout() === "fokus" && (this.fkQ?.[this.step] ?? 0) > 0) ? "disabled" : ""}><i class="fa-solid fa-arrow-left"></i> Zurück</button>`;
+    const tools = `<div class="cc-tools">
+      ${this.#layoutButton()}
+      ${this.#themeButton()}
+      ${langButton("ghost small cc-theme-toggle")}
+      ${this.mode === "levelup" ? "" : `<button type="button" class="cc-btn ghost small cc-restart" data-action="restart" title="Neu beginnen"><i class="fa-solid fa-arrow-rotate-left"></i> Neu beginnen</button>`}
+    </div>`;
+    const layout = this.#layout();
+    el.classList.add(`cc-layout-${layout}`);
 
+    if (layout === "fokus") {
+      const segs = steps.map((s, i) => {
+        const errs = stepErrors(s.id);
+        const visited = this.cstate.visited[s.id];
+        const status = s.id === this.step ? "current" : !visited ? "todo" : errs ? "error" : "done";
+        return `<button type="button" class="cc-fk-seg ${status}" data-action="goto" data-step="${s.id}" title="${esc(s.label)}"><span class="cc-fk-bar"></span><span class="cc-fk-seglabel">${esc(s.label)}</span></button>`;
+      }).join("");
+      el.innerHTML = `
+        <header class="cc-fk-top"><nav class="cc-fk-prog" aria-label="Fortschritt">${segs}</nav>${tools}</header>
+        <section class="cc-main">
+          <header class="cc-main-head"><span class="cc-kicker">${esc(cur?.label ?? "")}<span class="cc-fk-qcount"></span></span><h1 class="cc-fk-title">${esc(cur?.label ?? "")}</h1><p class="cc-fk-sub">${esc(cur?.hint ?? "")}</p></header>
+          <div class="cc-scroll"><div class="cc-fk-inner">${body}</div></div>
+        </section>
+        <footer class="cc-nav cc-fk-foot">${prevBtn}<div class="cc-fk-summary">${this.#footSummary(d)}</div><div class="cc-nav-msg">${this.#navMsg(d)}</div>${nextBtn}</footer>`;
+      return el;
+    }
+
+    // Folio: der Bogen links ist zugleich die Navigation
     el.innerHTML = `
-      <aside class="cc-rail">
-        <div class="cc-rail-head"><i class="fa-solid fa-hat-wizard"></i><div><div class="cc-rail-title">${this.mode === "levelup" ? "Stufenaufstieg" : "Charakter-Erschaffung"}</div><div class="cc-rail-sub">Schritt ${idx + 1} von ${steps.length}</div></div></div>
-        <ol class="cc-steps">${rail}</ol>
-        <div class="cc-rail-foot">
-          ${this.mode === "levelup" ? "" : `<button type="button" class="cc-btn ghost small cc-restart" data-action="restart"><i class="fa-solid fa-arrow-rotate-left"></i> Neu beginnen</button>`}
-          ${this.#themeButton()}
-          ${langButton("ghost small cc-theme-toggle")}
-        </div>
-      </aside>
+      <aside class="cc-folio">${this.#renderFolio(d, steps, idx)}${tools}</aside>
       <section class="cc-main">
-        <header class="cc-main-head"><h1><i class="fa-solid ${ALL_STEPS.find((s) => s.id === this.step)?.icon}"></i> ${esc(ALL_STEPS.find((s) => s.id === this.step)?.label)}</h1></header>
+        <header class="cc-main-head"><span class="cc-kicker">Schritt ${idx + 1} von ${steps.length}</span><h1><i class="fa-solid ${cur?.icon}"></i> ${esc(cur?.label ?? "")}</h1></header>
         <div class="cc-scroll">${body}</div>
-        <footer class="cc-nav">
-          <button type="button" class="cc-btn" data-action="prev" ${idx === 0 ? "disabled" : ""}><i class="fa-solid fa-arrow-left"></i> Zurück</button>
-          <div class="cc-nav-msg">${this.#navMsg(d)}</div>
-          ${isLast
-            ? (this.mode === "levelup"
-              ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-arrow-up-right-dots"></i> Aufstieg abschließen</button>`
-              : this.mode === "rebuild"
-                ? `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-user-pen"></i> Charakter übernehmen</button>`
-                : `<button type="button" class="cc-btn primary big" data-action="create"><i class="fa-solid fa-feather-pointed"></i> Charakter erstellen</button>`)
-            : `<button type="button" class="cc-btn primary" data-action="next" ${missing.length ? "data-blocked=\"1\"" : ""}>Weiter <i class="fa-solid fa-arrow-right"></i></button>`}
-        </footer>
-      </section>
-      <aside class="cc-sheet">${this.#renderMiniSheet(d)}</aside>`;
+        <footer class="cc-nav">${prevBtn}<div class="cc-nav-msg">${this.#navMsg(d)}</div>${nextBtn}</footer>
+      </section>`;
     return el;
+  }
+
+  /* ---------- Ansicht: Folio / Fokus ---------- */
+
+  #layout() {
+    try { return game.settings.get(ID, "layout") === "fokus" ? "fokus" : "folio"; } catch (e) { return "folio"; }
+  }
+
+  #layoutButton() {
+    const l = this.#layout();
+    return `<button type="button" class="cc-btn ghost small cc-theme-toggle cc-layout-toggle" data-action="layout" title="Zwischen Folio (Bogen links) und Fokus (eine Frage nach der anderen) wechseln"><i class="fa-solid ${l === "fokus" ? "fa-bullseye" : "fa-book-open"}"></i> ${l === "fokus" ? "Ansicht: Fokus" : "Ansicht: Folio"}</button>`;
+  }
+
+  static async #onLayout() {
+    const next = this.#layout() === "fokus" ? "folio" : "fokus";
+    await game.settings.set(ID, "layout", next);
+    await this.render();
+  }
+
+  /** Kurzer Stand je Schritt für die Folio-Zeilen. */
+  #rowSummary(id, d) {
+    const s = this.cstate, c = this.catalog;
+    switch (id) {
+      case "name": return s.name || "";
+      case "race": { const r = c.get(s.race.uid), sub = c.get(s.race.sub); return r ? `${r.name}${sub ? ` (${sub.displayName ?? sub.name})` : ""}` : ""; }
+      case "background": return c.get(s.background.uid)?.name ?? "";
+      case "stats": return ABILITIES.map((a) => d.final?.[a]).every((v) => v) ? ABILITIES.map((a) => d.final[a]).join(" · ") : "";
+      case "class": { const k = c.get(s.cls.uid), sc = c.get(s.cls.sub); return k ? `${k.name}${sc ? ` – ${sc.name}` : ""} ${s.startLevel}` : ""; }
+      case "feats": return (d.feats ?? []).filter((f) => f.key.startsWith("bonus")).map((f) => f.ent.name).join(", ");
+      case "spells": { const n = Object.values(s.spells ?? {}).reduce((a, v) => a + (Array.isArray(v) ? v.length : Object.values(v ?? {}).flat().length), 0); return d.blocks?.length || d.casting ? (n ? `${n} gewählt` : "") : "–"; }
+      case "shop": return s.cart?.length ? `${s.cart.reduce((a, x) => a + x.qty, 0)} Gegenstände` : d.money ? `${formatCp(d.money.remaining)} übrig` : "";
+      case "summary": return "";
+      case "lu-class": return this.lu?.target?.uid ? (c.get(this.lu.target.uid)?.name ?? "") : "";
+      case "lu-hp": return this.lu?.hp?.value ? `+${this.lu.hp.value}` : "";
+      default: return "";
+    }
+  }
+
+  #renderFolio(d, steps, idx) {
+    const s = this.cstate, c = this.catalog;
+    const lu = this.mode === "levelup";
+    const race = c.get(s.race.uid), bg = c.get(s.background.uid), cls = c.get(s.cls.uid);
+    const img = lu ? (this.actor?.img || "icons/svg/mystery-man.svg") : (s.img || race?.img || "icons/svg/mystery-man.svg");
+    const name = lu ? this.actor?.name : (s.name || "Namenloser Held");
+    const sub = lu ? (this.lu?.classes ?? []).map((k) => `${k.name} ${k.level}`).join(" · ")
+      : [race?.name, bg?.name, cls ? `${cls.name} ${s.startLevel}` : null].filter(Boolean).join(" · ") || "Noch nichts gewählt";
+    const done = steps.filter((st) => this.cstate.visited[st.id] && !d.problems.some((p) => p.step === st.id && p.severity === "error")).length;
+    const rows = steps.map((st, i) => {
+      const errs = d.problems.filter((p) => p.step === st.id && p.severity === "error").length;
+      const visited = this.cstate.visited[st.id];
+      const current = st.id === this.step;
+      const val = this.#rowSummary(st.id, d);
+      const status = current ? (errs ? `<span class="cc-fo-open">${errs} offen</span>` : `<span class="cc-fo-here">hier</span>`)
+        : !visited ? `<span class="cc-fo-todo">${val ? "" : "noch wählen"}</span>`
+        : errs ? `<span class="cc-fo-open">${errs} offen</span>` : `<i class="fa-solid fa-check cc-fo-ok"></i>`;
+      return `<button type="button" class="cc-fo-row ${current ? "current" : ""} ${!visited && !current ? "todo" : ""}" data-action="goto" data-step="${st.id}">
+        <span class="cc-fo-label"><span class="cc-fo-num">${i + 1}</span>${esc(st.label)}</span><span class="cc-fo-val">${esc(val)}</span>${status}</button>`;
+    }).join("");
+    const skills = lu ? [] : [...(d.grants?.skill?.keys?.() ?? [])].map((k) => valueLabel("skill", k));
+    const feats = lu ? [] : (d.feats ?? []).map((f) => f.ent?.name).filter(Boolean);
+    const stat = (label, v) => `<div class="cc-fo-stat"><span>${esc(label)}</span><strong>${v}</strong></div>`;
+    return `
+      <div class="cc-fo-head">
+        <div class="cc-fo-portrait"><img src="${esc(img)}" alt=""></div>
+        <div class="cc-fo-id"><div class="cc-fo-name">${esc(name ?? "")}</div><div class="cc-fo-sub">${esc(sub)}</div></div>
+      </div>
+      <div class="cc-fo-progress"><span>Fortschritt</span><strong>${done} / ${steps.length}</strong><div class="cc-bar"><div style="width:${Math.round(done / steps.length * 100)}%"></div></div></div>
+      ${lu ? "" : abilityGrid(d.final, { bonus: d.bonus })}
+      <div class="cc-fo-rows">${rows}</div>
+      ${skills.length || feats.length ? `<div class="cc-fo-extra">
+        ${skills.length ? `<div class="cc-fo-group"><span class="cc-fo-cap">Fertigkeiten</span><div class="cc-fo-chips">${skills.map((x) => `<span>${esc(x)}</span>`).join("")}</div></div>` : ""}
+        ${feats.length ? `<div class="cc-fo-group"><span class="cc-fo-cap">Talente</span><div class="cc-fo-chips">${feats.map((x) => `<span>${esc(x)}</span>`).join("")}</div></div>` : ""}
+      </div>` : ""}
+      <div class="cc-fo-stats">${lu ? "" : stat("Trefferpunkte", d.hp ? String(d.hp) : "–")}${stat("Übungsbonus", `+${lu ? profBonus((this.lu?.total ?? 0) + 1) : (d.prof ?? 2)}`)}${lu ? "" : stat("Geld", d.money ? formatCp(d.money.remaining) : "–")}</div>`;
+  }
+
+  /** Kurze Leiste unten in der Fokus-Ansicht. */
+  #footSummary(d) {
+    const s = this.cstate, c = this.catalog;
+    if (this.mode === "levelup") return `<img src="${esc(this.actor?.img ?? "")}" alt=""><strong>${esc(this.actor?.name ?? "")}</strong>`;
+    const race = c.get(s.race.uid), bg = c.get(s.background.uid), cls = c.get(s.cls.uid);
+    const img = s.img || race?.img || "icons/svg/mystery-man.svg";
+    const line = [race?.name, bg?.name, cls ? `${cls.name} ${s.startLevel}` : null].filter(Boolean).join(" · ");
+    const top = ABILITIES.map((a) => [a, d.final?.[a] ?? 0]).sort((x, y) => y[1] - x[1]).slice(0, 2);
+    return `<img src="${esc(img)}" alt=""><strong>${esc(s.name || "Namenloser Held")}</strong>${line ? `<span>${esc(line)}</span>` : ""}
+      ${d.hp ? `<span>TP <b>${d.hp}</b></span>` : ""}${top.filter(([, v]) => v).length ? `<span>${top.filter(([, v]) => v).map(([a, v]) => `${ABILITY_SHORT[a]} <b>${v}</b>`).join(" · ")}</span>` : ""}`;
   }
 
   _replaceHTML(result, content) {
@@ -448,6 +552,7 @@ export class CharacterCreator extends ApplicationV2 {
   #onRenderInner() {
     const root = this.element;
     applyTheme(root);
+    this.#applyFokusPaging(root);
     // Suche ohne Neuaufbau
     root.querySelectorAll("[data-search]").forEach((inp) => {
       inp.addEventListener("input", () => {
@@ -1553,6 +1658,17 @@ export class CharacterCreator extends ApplicationV2 {
     if (msg) { msg.innerHTML = this.#navMsg(d); translateDom(msg); }
     const sheet = this.element.querySelector(".cc-sheet");
     if (sheet) { sheet.innerHTML = this.#renderMiniSheet(d); translateDom(sheet); }
+    const folio = this.element.querySelector(".cc-folio");
+    if (folio) {
+      const steps = this.visibleSteps;
+      const tools = folio.querySelector(".cc-tools");
+      const tmp = document.createElement("div");
+      tmp.innerHTML = this.#renderFolio(d, steps, steps.findIndex((x) => x.id === this.step));
+      translateDom(tmp);
+      folio.replaceChildren(...tmp.childNodes, ...(tools ? [tools] : []));
+    }
+    const fk = this.element.querySelector(".cc-fk-summary");
+    if (fk) { fk.innerHTML = this.#footSummary(d); translateDom(fk); }
   }
 
   #navMsg(d) {
@@ -1572,7 +1688,7 @@ export class CharacterCreator extends ApplicationV2 {
 
   #onInput(ev, el) {
     const k = el.dataset.input;
-    if (k === "name") { this.cstate.name = el.value; this.element.querySelector(".cc-ms-name").textContent = el.value || "Namenloser Held"; this.#save(); }
+    if (k === "name") { this.cstate.name = el.value; const nm = this.element.querySelector(".cc-ms-name, .cc-fo-name"); if (nm) nm.textContent = el.value || "Namenloser Held"; this.#save(); }
     else if (k === "img") { this.cstate.img = el.value.trim(); this.element.querySelector(".cc-img-preview img")?.setAttribute("src", this.cstate.img || "icons/svg/mystery-man.svg"); this.#save(); }
     else if (k === "formula") { this.cstate.stats.formula = el.value.trim() || this.cfg.rollFormula; this.#save(); }
   }
@@ -1622,9 +1738,55 @@ export class CharacterCreator extends ApplicationV2 {
 
   static async #onGoto(ev, target) { this.#go(target.dataset.step); await this.#rerender(); this.element.querySelector(".cc-scroll")?.scrollTo(0, 0); }
 
+  /* ---------- Fokus: eine Frage nach der anderen ---------- */
+
+  static FK_STEPS = new Set(["race", "background", "class", "lu-features"]);
+
+  /** Zählt die Fragen des Schritts (oberste Auswahl-Blöcke) und zeigt in der Fokus-Ansicht nur die aktuelle. */
+  #applyFokusPaging(root) {
+    this.fkQ ??= {};
+    this.fkCount ??= {};
+    const scroll = root?.querySelector(".cc-layout-fokus .cc-scroll");
+    if (!scroll) return;
+    const step = this.step;
+    const qs = CharacterCreator.FK_STEPS.has(step)
+      ? [...scroll.querySelectorAll(".cc-choice")].filter((el) => !el.parentElement.closest(".cc-choice"))
+      : [];
+    const hasBase = step !== "lu-features";
+    const n = (hasBase ? 1 : 0) + qs.length;
+    this.fkCount[step] = Math.max(1, n);
+    let q = Math.min(this.fkQ[step] ?? 0, this.fkCount[step] - 1);
+    this.fkQ[step] = q;
+    const counter = root.querySelector(".cc-fk-qcount");
+    const title = root.querySelector(".cc-fk-title");
+    const subT = root.querySelector(".cc-fk-sub");
+    if (n > 1 && counter) counter.textContent = ` · Frage ${q + 1} von ${n}`;
+    const active = hasBase ? (q === 0 ? null : qs[q - 1]) : qs[q];
+    // Weiter-Knopf benennt die nächste Frage
+    const next = root.querySelector('[data-action="next"] .cc-next-label');
+    if (next && q < n - 1) next.textContent = "Nächste Frage";
+    if (!active) { qs.forEach((el) => el.classList.add("cc-fk-hide")); return; }
+    // Alles außer der aktiven Frage (und ihrem Weg nach oben) ausblenden
+    let node = active;
+    while (node && node !== scroll) {
+      for (const sib of node.parentElement.children) if (sib !== node) sib.classList.add("cc-fk-hide");
+      node = node.parentElement;
+    }
+    active.classList.add("cc-fk-active");
+    const label = (active.querySelector(".cc-choice-label") ?? active.querySelector("h3, h4"))?.textContent?.trim();
+    if (title && label) title.textContent = label;
+    if (subT) subT.textContent = this.catalog?.get?.(step === "class" ? this.cstate.cls.uid : step === "race" ? this.cstate.race.uid : this.cstate.background.uid)?.name ?? "";
+  }
+
   static async #onNext(ev, target) {
     const steps = this.visibleSteps;
     const i = steps.findIndex((s) => s.id === this.step);
+    if (this.#layout() === "fokus" && (this.fkQ?.[this.step] ?? 0) < (this.fkCount?.[this.step] ?? 1) - 1) {
+      this.fkQ[this.step] = (this.fkQ[this.step] ?? 0) + 1;
+      await this.#rerender();
+      this.element.querySelector(".cc-scroll")?.scrollTo(0, 0);
+      return;
+    }
     // Eingaben übernehmen und frisch prüfen (der Knopf kennt nur den Stand des letzten Zeichnens)
     this.#syncInputs();
     const ctx = await this._prepareContext();
@@ -1643,6 +1805,12 @@ export class CharacterCreator extends ApplicationV2 {
   static async #onPrev() {
     const steps = this.visibleSteps;
     const i = steps.findIndex((s) => s.id === this.step);
+    if (this.#layout() === "fokus" && (this.fkQ?.[this.step] ?? 0) > 0) {
+      this.fkQ[this.step] -= 1;
+      await this.#rerender();
+      this.element.querySelector(".cc-scroll")?.scrollTo(0, 0);
+      return;
+    }
     if (i > 0) { this.#go(steps[i - 1].id); await this.#rerender(); }
   }
 
@@ -1662,6 +1830,8 @@ export class CharacterCreator extends ApplicationV2 {
     const s = this.cstate;
     // Suche diente zum Finden des Eintrags – danach leeren, sonst filtert sie die Wahlen darunter (z. B. Kampfstile) weg
     this.search = "";
+    // Fokus: nach dem Wählen gleich zur ersten Frage
+    if (this.#layout() === "fokus" && ["race", "background", "class"].includes(kind)) { this.fkQ ??= {}; this.fkQ[this.step] = 1; }
     if (kind === "race") { if (s.race.uid !== uid) { s.race = { uid, sub: null }; clearChoices(s, "race"); } this.openCard.race = uid; }
     else if (kind === "subrace") { if (s.race.sub !== uid) { s.race.sub = uid; clearChoices(s, "race"); } }
     else if (kind === "background") { if (s.background.uid !== uid) { s.background = { uid }; clearChoices(s, "bg"); s.equip.bg = { mode: "equip", rows: {}, picks: {}, gold: null }; } this.openCard.background = uid; }

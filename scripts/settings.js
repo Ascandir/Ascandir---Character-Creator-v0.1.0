@@ -29,6 +29,7 @@ export function registerSettings() {
     }
   });
   game.settings.register(ID, "theme", { scope: "client", config: false, type: String, default: "auto" });
+  game.settings.register(ID, "layout", { scope: "client", config: false, type: String, default: "folio" });
   game.settings.register(ID, "uiLang", { scope: "client", config: false, type: String, default: "auto" });
   game.settings.register(ID, "playerSourceFilter", { scope: "client", config: false, type: Array, default: [] });
   const t = (x) => { try { return tr(x); } catch (e) { return x; } };
