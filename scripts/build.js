@@ -36,6 +36,51 @@ async function packIndex(cfg) {
   return map;
 }
 
+/**
+ * Passende Klasse/Unterklasse aus den dnd5e-Systemkompendien (SRD 2014/2024) für 5e.tools-Klassen:
+ * liefert Skalenwerte (z. B. @scale.monk.die) und die fertig automatisierten Merkmale je Stufe.
+ */
+const sysKitCache = new Map();
+async function systemKit(ent, type) {
+  const src = String(ent?.source ?? "").toUpperCase();
+  const packId = src === "XPHB" ? "dnd5e.classes24" : src === "PHB" ? "dnd5e.classes" : null;
+  if (!packId) return null;
+  const key = `${packId}|${type}|${lc(ent.name)}`;
+  if (sysKitCache.has(key)) return sysKitCache.get(key);
+  let kit = null;
+  try {
+    const pack = game.packs.get(packId);
+    if (pack) {
+      const idx = await pack.getIndex();
+      const hit = idx.find((e) => e.type === type && lc(e.name) === lc(ent.name));
+      const doc = hit ? await pack.getDocument(hit._id) : null;
+      if (doc) {
+        const advs = Array.isArray(doc.system.advancement) ? doc.system.advancement : [...(doc.system.advancement?.values?.() ?? Object.values(doc.system.advancement ?? {}))];
+        const plain = advs.map((a) => (a.toObject ? a.toObject() : foundry.utils.deepClone(a)));
+        const grants = [];
+        for (const a of plain) if (a.type === "ItemGrant") for (const it of a.configuration?.items ?? []) if (it?.uuid && !it.optional) grants.push({ level: Number(a.level ?? 1), uuid: it.uuid });
+        kit = { scale: plain.filter((a) => a.type === "ScaleValue"), grants, identifier: doc.system.identifier };
+      }
+    }
+  } catch (e) { console.warn(`${ID} | Systemklasse`, e); }
+  sysKitCache.set(key, kit);
+  return kit;
+}
+
+/** Merkmale einer Klasse: fertige dnd5e-Merkmale, wo vorhanden, sonst unser Text-Merkmal. */
+async function kitFeatures(kit, L, origin) {
+  const out = [];
+  const names = new Set();
+  for (const g of kit?.grants ?? []) {
+    if (g.level > L) continue;
+    const o = await packDoc(g.uuid);
+    if (!o) continue;
+    names.add(lc(o.name));
+    out.push(markOrigin(o, origin, g.level));
+  }
+  return { items: out, names };
+}
+
 async function fromPack(cfg, type, name) {
   if (!cfg.preferPacks) return null;
   const map = await packIndex(cfg);
@@ -155,15 +200,123 @@ const AC_CALC = [
   [/^unarmored defense$/i, /barbarian|barbar/i, "unarmoredBarb"],
   [/^draconic resilience$/i, null, "draconic"]
 ];
+/** Effekt im Format von Foundry v14 / dnd5e 6 (system.changes). */
+function ruleEffect(it, changes) {
+  return {
+    _id: rid(), name: it.name, img: it.img, type: "base", transfer: true, disabled: false,
+    system: { changes: changes.map((c) => ({ _id: rid(), key: c.key, value: String(c.value), type: c.type ?? "add", phase: "initial", priority: null })) }
+  };
+}
+
 function addRuleEffects(it, parent) {
   if (it.effects?.length || it.flags?.[ID]?.generated !== true) return;
+  const nat = it.flags?.[ID]?.naturalArmor;
+  if (nat) {
+    const changes = [];
+    if (nat.formula) changes.push({ key: "system.attributes.ac.formulas", value: nat.formula });
+    if (nat.bonus) changes.push({ key: "system.attributes.ac.bonus", value: `+${nat.bonus}` });
+    if (changes.length) it.effects = [ruleEffect(it, changes)];
+    return;
+  }
   const ctx = `${parent?.name ?? ""} ${it.system?.requirements ?? ""}`;
   const hit = AC_CALC.find(([n, p]) => n.test(cleanName(it.name)) && (!p || p.test(ctx)));
   if (!hit) return;
-  it.effects = [{
-    _id: rid(), name: it.name, img: it.img, transfer: true, disabled: false,
-    changes: [{ key: "system.attributes.ac.calc", mode: globalThis.CONST?.ACTIVE_EFFECT_MODES?.OVERRIDE ?? 5, value: hit[2], priority: 20 }]
-  }];
+  // dnd5e 6 nimmt automatisch die beste aller hinterlegten Berechnungen
+  it.effects = [ruleEffect(it, [{ key: "system.attributes.ac.calcs", value: hit[2] }])];
+}
+
+/* -------- Natürliche Waffen & Rüstung von Spezies ----------------------- */
+
+const ABIL_WORD = { strength: "str", dexterity: "dex", constitution: "con", intelligence: "int", wisdom: "wis", charisma: "cha" };
+const DMG_RE = /\b(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\b/i;
+const NAT_NAME_RE = /bite|fang|claw|talon|horn|hoo(f|ves)|tusk|ram\b|tail|sting|natural weapon|maw|beak|gore|slam|pincer|fist/i;
+
+/** Reiner Text aus 5e.tools-Einträgen ({@damage 1d6} → 1d6). */
+function plainText(entries) {
+  const out = [];
+  const walk = (e) => {
+    if (typeof e === "string") out.push(e.replace(/\{@\w+ ([^}|]*)[^}]*\}/g, "$1"));
+    else if (Array.isArray(e)) e.forEach(walk);
+    else if (e && typeof e === "object") { if (e.entries) walk(e.entries); if (e.items) walk(e.items); if (e.entry) walk(e.entry); }
+  };
+  walk(entries);
+  return out.join(" ");
+}
+
+/** Erkennt Biss/Klauen/Hörner usw. und baut daraus eine natürliche Waffe. */
+const CHOICE_TRAIT_RE = /enhancement|shifting|lineage|legacy|ancestry|heritage|^(variant|option)/i;
+function naturalWeapon(trait, race, sourceSys) {
+  if (CHOICE_TRAIT_RE.test(trait.name ?? "") || (trait.entries ?? []).some((e) => e?.type === "list" || e?.type === "options")) return null;
+  const raw = JSON.stringify(trait.entries ?? []);
+  const text = plainText(trait.entries ?? []);
+  const nameHit = NAT_NAME_RE.test(trait.name ?? "");
+  const textHit = /natural (melee )?weapon|unarmed strike|bite|claws?\b|horns?\b|talons?|hooves|fangs?|tail|stinger/i.test(text);
+  if (!(nameHit || textHit)) return null;
+  const dm = raw.match(/\{@damage (\d+)d(\d+)\}/);
+  if (!dm) return null;
+  // Schadensart: zuerst direkt hinter dem Würfel (bis "instead"), sonst im Satz davor
+  const dice = `${dm[1]}d${dm[2]}`;
+  const at = text.indexOf(dice);
+  const sStart = Math.max(text.lastIndexOf(". ", at) + 1, 0);
+  const afterPart = text.slice(at).split(/instead|\.\s/i)[0];
+  const lastBefore = [...text.slice(sStart, at).matchAll(new RegExp(DMG_RE.source, "gi"))].pop();
+  const type = (afterPart.match(DMG_RE)?.[1] ?? lastBefore?.[1] ?? "bludgeoning").toLowerCase();
+  const finesse = /strength or dexterity|dexterity or strength/i.test(text);
+  const abilM = text.match(/plus your (\w+) modifier|\+ your (\w+) modifier/i);
+  const ability = finesse ? "" : (ABIL_WORD[lc(abilM?.[1] ?? abilM?.[2] ?? "")] ?? "");
+  const reach = /reach (?:is|of) (\d+) feet|reach of (\d+)/i.exec(text);
+  let name = String(trait.name ?? "Natural Weapon").replace(/\{@\w+ ([^}|]*)[^}]*\}/g, "$1");
+  if (/^natural weapons?$/i.test(name) || /^animal enhancement|^shifting/i.test(name)) {
+    const n = text.match(/\b(bite|claws?|horns?|talons?|hooves|tail|fangs?)\b/i);
+    name = n ? n[1][0].toUpperCase() + n[1].slice(1).toLowerCase() : name;
+  }
+  const actId = rid();
+  return {
+    name, type: "weapon", img: "icons/svg/claw.svg",
+    system: {
+      description: { value: `<p>${text}</p>` }, source: sourceSys ?? {}, quantity: 1, weight: { value: 0, units: "lb" },
+      type: { value: "natural", baseItem: "" }, equipped: true, proficient: 1, identified: true,
+      properties: finesse ? ["fin"] : [],
+      range: { value: null, long: null, reach: reach ? Number(reach[1] ?? reach[2]) : null, units: "ft" },
+      damage: { base: { number: Number(dm[1]), denomination: Number(dm[2]), bonus: "", types: [type], custom: { enabled: false, formula: "" }, scaling: { mode: "", number: null, formula: "" } }, versatile: {} },
+      activities: { [actId]: { _id: actId, type: "attack", sort: 0, activation: { type: "action", value: null, override: false, condition: "" }, attack: { ability, bonus: "", critical: { threshold: null }, flat: false, type: { value: "melee", classification: "weapon" } }, damage: { includeBase: true, parts: [] } } }
+    },
+    flags: { [ID]: { generated: true, origin: "race", naturalWeapon: true, from: race.name } }
+  };
+}
+
+/** Natürliche Rüstung: "AC ist 13 + Geschicklichkeitsmodifikator" oder "+N auf die RK". */
+function naturalArmor(trait) {
+  if (CHOICE_TRAIT_RE.test(trait.name ?? "") || (trait.entries ?? []).some((e) => e?.type === "list" || e?.type === "options")) return null;
+  const text = plainText(trait.entries ?? []);
+  const f = text.match(/(?:AC|Armor Class)[^.]*?(?:is|equals|equal to|of)\s*(\d+)\s*\+\s*your (\w+) modifier(?:[^.]*?\+\s*your (\w+) modifier)?/i);
+  if (f && /armou?r|scales|hide|carapace|shell|skin|ac\b/i.test(text)) {
+    const a = ABIL_WORD[lc(f[2])]; const b = ABIL_WORD[lc(f[3] ?? "")];
+    if (a) return { formula: `${f[1]} + @abilities.${a}.mod${b ? ` + @abilities.${b}.mod` : ""}` };
+  }
+  const flat = text.match(/(?:AC|Armor Class)[^.]*?(?:is|equals|equal to|of)\s*(\d+)(?!\s*\+)/i);
+  if (flat && Number(flat[1]) >= 10 && /natural armou?r|scales|carapace|shell|hide/i.test(`${trait.name} ${text}`)) return { formula: flat[1] };
+  const bon = text.match(/\+(\d+) bonus to (?:your )?(?:AC|Armor Class)/i);
+  if (bon && !/\b(action|reaction|while you|until|when you)\b/i.test(text) && /natural armou?r|scales|carapace|shell|hide|plating/i.test(`${trait.name} ${text}`)) return { bonus: Number(bon[1]) };
+  return null;
+}
+
+/** Mönch: Kampfkunst erlaubt einen waffenlosen Angriff als Bonusaktion. */
+function addMartialArtsBonus(items, hasMartialArts) {
+  if (!hasMartialArts) return;
+  for (const it of items) {
+    if (it.type !== "weapon" || !/^unarmed strike/i.test(it.name ?? "")) continue;
+    const acts = it.system?.activities ?? {};
+    const list = Object.values(acts);
+    if (list.some((a) => a.activation?.type === "bonus" && a.type === "attack")) continue;
+    const base = list.find((a) => a.type === "attack");
+    if (!base) continue;
+    const copy = foundry.utils.deepClone(base);
+    copy._id = rid(); copy.name = "Martial Arts (Bonus Action)"; copy.sort = (base.sort ?? 0) + 1;
+    copy.activation = { ...(copy.activation ?? {}), type: "bonus", value: null, override: false };
+    acts[copy._id] = copy;
+    it.system.activities = acts;
+  }
 }
 
 /**
@@ -186,6 +339,7 @@ async function finalizeItems(cfg, items, parents = {}) {
     const it = byType(t);
     if (it && isGenericImg(it.img)) it.img = (await pickIcon(cfg, it, t === "subclass" ? P.class?.img : null)) ?? it.img;
   }
+  addMartialArtsBonus(items, items.some((i) => i.type === "feat" && /^martial arts$/i.test(i.name ?? "")) || !!parents.martialArts);
   const grants = new Map(); // parentId -> Map(level -> advancement)
   const newAdv = new Map();
   for (const it of items) {
@@ -480,7 +634,12 @@ export async function assemble(app, d) {
       });
       for (const t of rr.traits ?? []) {
         if (SKIP_TRAITS.has(lc(t.name))) continue;
-        items.push(featureItem(catalog, { name: t.name, entries: t.entries, type: "race", requirements: race.name, source: sourceField(catalog, race), origin: "race" }));
+        const feat = featureItem(catalog, { name: t.name, entries: t.entries, type: "race", requirements: race.name, source: sourceField(catalog, race), origin: "race" });
+        const nat = naturalArmor(t);
+        if (nat) feat.flags[ID].naturalArmor = nat;
+        items.push(feat);
+        const wpn = naturalWeapon(t, race, sourceField(catalog, race));
+        if (wpn) items.push(wpn);
       }
     }
   }
@@ -524,9 +683,15 @@ export async function assemble(app, d) {
           advancement: [{ _id: rid(), type: "HitPoints", configuration: {}, value: hpValue }]
         }
       });
+      // Gleiche Klasse im dnd5e-System: Skalenwerte + fertig automatisierte Merkmale übernehmen
+      const kit = await systemKit(cls, "class");
+      if (kit) items[items.length - 1].system.advancement.push(...kit.scale);
+      const sys = await kitFeatures(kit, L, "class");
+      items.push(...sys.items);
       for (const f of clsRules.features ?? []) {
         if (f.level > L || f.gainSubclass) continue;
         if (/^ability score improvement$/i.test(f.name)) continue;
+        if (sys.names.has(lc(f.name))) continue;
         items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${cls.name} ${f.level}`, source: sourceField(catalog, cls), origin: "class", level: f.level }));
       }
     }
@@ -538,8 +703,11 @@ export async function assemble(app, d) {
       for (const f of sr.features ?? []) if (f.level <= L) { const fo = await packDoc(f.uuid); if (fo) items.push(markOrigin(fo, "subclass", f.level)); }
     } else {
       const ss = sr.spellcasting;
-      items.push({ name: sc.name, type: "subclass", img: "icons/svg/aura.svg", system: { description: { value: sr.html }, source: sourceField(catalog, sc), identifier: slug(sc.name), classIdentifier: clsIdent, spellcasting: ss?.progression ? { progression: DND5E_PROGRESSION[ss.progression] ?? "none", ability: ss.ability ?? "" } : { progression: "none", ability: "" } } });
-      for (const f of sr.features ?? []) if (f.level <= L) items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${sc.name} ${f.level}`, source: sourceField(catalog, sc), origin: "subclass", level: f.level }));
+      const skit = await systemKit(sc, "subclass");
+      items.push({ name: sc.name, type: "subclass", img: "icons/svg/aura.svg", system: { description: { value: sr.html }, source: sourceField(catalog, sc), identifier: skit?.identifier ?? slug(sc.name), classIdentifier: clsIdent, advancement: [...(skit?.scale ?? [])], spellcasting: ss?.progression ? { progression: DND5E_PROGRESSION[ss.progression] ?? "none", ability: ss.ability ?? "" } : { progression: "none", ability: "" } } });
+      const ssys = await kitFeatures(skit, L, "subclass");
+      items.push(...ssys.items);
+      for (const f of sr.features ?? []) if (f.level <= L && !ssys.names.has(lc(f.name))) items.push(featureItem(catalog, { name: f.name, entries: f.entries, type: "class", requirements: `${sc.name} ${f.level}`, source: sourceField(catalog, sc), origin: "subclass", level: f.level }));
     }
   }
 
@@ -905,6 +1073,11 @@ export async function applyLevelUp(app, d) {
     // Fehlende frühere Stufen auffüllen, damit dnd5e die TP richtig rechnet
     for (let i = 1; i < N; i++) if (hpA.value[i] == null) hpA.value[i] = i === 1 && actor.system.details?.originalClass === item.id ? "max" : "avg";
     hpA.value[N] = hpRaw;
+    // Skalenwerte der dnd5e-Systemklasse ergänzen (z. B. Kampfkunst-Würfel), falls sie fehlen
+    if (cls?.origin === "5et") {
+      const kit = await systemKit(cls, "class");
+      for (const sv of kit?.scale ?? []) if (!adv.some((a) => a.type === "ScaleValue" && (a._id === sv._id || (a.configuration?.identifier && a.configuration.identifier === sv.configuration?.identifier)))) adv.push(sv);
+    }
     const update = { "system.levels": N };
     update["system.advancement"] = isArr ? adv : Object.fromEntries(adv.map((a) => [a._id, a]));
     await item.update(update, { ascandirLevelUp: true });
@@ -930,7 +1103,7 @@ export async function applyLevelUp(app, d) {
           hd: { denomination: `d${r.hd}`, spent: 0, additional: "" },
           primaryAbility: { value: [...new Set((raw.primaryAbility ?? []).flatMap((o) => Object.keys(o)))], all: false },
           spellcasting: sc0?.progression ? { progression: DND5E_PROGRESSION[sc0.progression] ?? "none", ability: sc0.ability ?? "" } : { progression: "none", ability: "" },
-          advancement: [{ _id: rid(), type: "HitPoints", configuration: {}, value: { 1: hpRaw } }]
+          advancement: [{ _id: rid(), type: "HitPoints", configuration: {}, value: { 1: hpRaw } }, ...((await systemKit(cls, "class"))?.scale ?? [])]
         }
       });
     }
@@ -946,8 +1119,21 @@ export async function applyLevelUp(app, d) {
     }
   }
 
-  // --- Neue Fähigkeiten
+  // --- Neue Fähigkeiten (bei SRD-Klassen die fertig automatisierten dnd5e-Merkmale dieser Stufe)
+  const luKit = cls?.origin === "5et" ? await systemKit(cls, "class") : null;
+  const luSKit = sc?.origin === "5et" ? await systemKit(sc, "subclass") : null;
+  const kitNames = new Set();
+  for (const [kit, origin] of [[luKit, "class"], [luSKit, "subclass"]]) {
+    for (const g of kit?.grants ?? []) {
+      if (g.level !== N) continue;
+      const o = await packDoc(g.uuid);
+      if (!o || lu.featureNames.has(lc(o.name))) { if (o) kitNames.add(lc(o.name)); continue; }
+      kitNames.add(lc(o.name));
+      items.push(markOrigin(o, origin, g.level));
+    }
+  }
   for (const f of d.features) {
+    if (kitNames.has(lc(f.name))) continue;
     const fOrigin = f.from === cls.name ? "class" : "subclass";
     if (f.uuid) { const o = await packDoc(f.uuid); if (o) items.push(markOrigin(o, fOrigin, f.level)); continue; }
     if (lu.featureNames.has(lc(f.name)) && /^(ability score improvement|subclass feature|.* feature)$/i.test(f.name)) continue;
@@ -1011,3 +1197,4 @@ export async function applyLevelUp(app, d) {
   });
   return actor;
 }
+export const _t = { naturalWeapon, naturalArmor, addMartialArtsBonus };
