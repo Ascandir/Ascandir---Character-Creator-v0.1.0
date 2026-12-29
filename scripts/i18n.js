@@ -134,7 +134,7 @@ const PHRASES = {
   "Modulversion": "Module version", "Lade …": "Loading …", "Lade Quellenliste …": "Loading source list …", "Erneut": "Retry",
   // Name
   "Willkommen, Abenteurer!": "Welcome, adventurer!",
-  "Hier erstellst du Schritt für Schritt deinen eigenen Charakter. Links siehst du alle Schritte. Du kannst jederzeit zurückspringen und Dinge ändern – dein Fortschritt wird automatisch gespeichert.": "Here you create your own character step by step. All steps are listed on the left. You can jump back and change things at any time – your progress is saved automatically.",
+  "Hier erstellst du Schritt für Schritt deinen eigenen Charakter. In der Übersicht siehst du alle Schritte. Du kannst jederzeit zurückspringen und Dinge ändern – dein Fortschritt wird automatisch gespeichert.": "Here you create your own character step by step. The overview shows all steps. You can jump back and change things at any time – your progress is saved automatically.",
   "Tipp: Unterstrichene Begriffe wie Talente oder Zauber kannst du anklicken, um mehr darüber zu lesen.": "Tip: click underlined terms such as feats or spells to read more about them.",
   "Name deines Charakters": "Your character's name", "z. B. Magnus Eisenfaust": "e.g. Magnus Ironfist", "Porträt (optional)": "Portrait (optional)",
   "Bild-Adresse (URL) oder leer lassen": "Image address (URL) or leave empty", "Bild auswählen": "Choose image",

@@ -37,7 +37,7 @@ export function registerSettings() {
     name: t("Charaktercreator einrichten"),
     label: t("Einrichten"),
     hint: t("Quellen (5e.tools, Partnered, Kompendien), Würfelregeln, Bonustalent und Laden für den Charaktercreator festlegen."),
-    icon: "fa-solid fa-hat-wizard",
+    icon: "ascandir-rune",
     type: CreatorSettings,
     restricted: true
   });
@@ -65,7 +65,7 @@ export class CreatorSettings extends ApplicationV2 {
     id: "ascandir-cc-settings",
     tag: "form",
     classes: ["ascandir-cc", "ascandir-cc-settings"],
-    window: { title: "Charaktercreator – Einstellungen (Spielleiter)", icon: "fa-solid fa-hat-wizard", resizable: true },
+    window: { title: "Charaktercreator – Einstellungen (Spielleiter)", icon: "ascandir-rune", resizable: true },
     position: { width: 960, height: 760 },
     form: { handler: CreatorSettings.#onSubmit, closeOnSubmit: false, submitOnChange: false },
     actions: {

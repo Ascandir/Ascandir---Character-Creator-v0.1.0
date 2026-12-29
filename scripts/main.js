@@ -171,7 +171,7 @@ Hooks.on("renderActorDirectory", (app, html) => {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "ascandir-cc-open";
-  btn.innerHTML = `<i class="fa-solid fa-hat-wizard"></i> ${tr("Charakter erstellen")}`;
+  btn.innerHTML = `<i class="ascandir-rune" aria-hidden="true"></i> ${tr("Charakter erstellen")}`;
   btn.addEventListener("click", (ev) => { ev.preventDefault(); open(); });
   const target = root.querySelector(".header-actions") ?? root.querySelector(".directory-header") ?? root;
   target.append(btn);
@@ -210,7 +210,7 @@ Hooks.on("getActorContextOptions", (app, options) => {
 /** Ascandir Manager: Knöpfe registrieren. */
 Hooks.on("ascandirManager.register", (manager) => {
   manager.registerTools(ID, [
-    { name: "open", title: tr("Charakter erstellen"), icon: "fa-solid fa-hat-wizard", onClick: () => open() },
+    { name: "open", title: tr("Charakter erstellen"), icon: "ascandir-rune", onClick: () => open() },
     { name: "levelup", title: tr("Stufenaufstieg (gewählter Token oder eigener Charakter)"), icon: "fa-solid fa-arrow-up-right-dots", onClick: () => {
       const actor = canvas?.tokens?.controlled?.[0]?.actor ?? game.user.character;
       if (!actor) return notify.warn("Wähle einen Token aus oder weise dir einen Charakter zu.");

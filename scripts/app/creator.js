@@ -107,7 +107,7 @@ export class CharacterCreator extends ApplicationV2 {
     id: "ascandir-character-creator",
     tag: "div",
     classes: ["ascandir-cc"],
-    window: { title: "Charakter erstellen", icon: "fa-solid fa-hat-wizard", resizable: true },
+    window: { title: "Charakter erstellen", icon: "ascandir-rune", resizable: true },
     position: { width: 1200, height: 820 },
     actions: {
       goto: CharacterCreator.#onGoto,
@@ -322,7 +322,7 @@ export class CharacterCreator extends ApplicationV2 {
           <p class="cc-muted">Prüfe die Internetverbindung oder frag deinen Spielleiter, ob die Datenquelle in den Einstellungen stimmt.</p>
           <button type="button" class="cc-btn primary" data-action="reload"><i class="fa-solid fa-rotate"></i> Erneut versuchen</button></div>`;
       } else {
-        el.innerHTML = `<div class="cc-loading"><div class="cc-loading-emblem"><i class="fa-solid fa-dragon"></i></div><h2>Die Bibliothek wird geöffnet …</h2>
+        el.innerHTML = `<div class="cc-loading"><div class="cc-loading-emblem"><i class="ascandir-rune" aria-hidden="true"></i></div><h2>Die Bibliothek wird geöffnet …</h2>
           <p class="cc-loading-text">${esc(ctx.loading.text ?? "")}</p><div class="cc-bar"><div style="width:${Math.round((ctx.loading.f ?? 0) * 100)}%"></div></div></div>`;
       }
       return el;
@@ -649,9 +649,9 @@ export class CharacterCreator extends ApplicationV2 {
     const s = this.cstate;
     const canBrowse = game.user.can("FILES_BROWSE");
     return `<div class="cc-intro">
-        <div class="cc-intro-icon"><i class="fa-solid fa-dragon"></i></div>
+        <div class="cc-intro-icon"><i class="ascandir-rune" aria-hidden="true"></i></div>
         <div><h2>Willkommen, Abenteurer!</h2>
-        <p>Hier erstellst du Schritt für Schritt deinen eigenen Charakter. Links siehst du alle Schritte. Du kannst jederzeit zurückspringen und Dinge ändern – dein Fortschritt wird automatisch gespeichert.</p>
+        <p>Hier erstellst du Schritt für Schritt deinen eigenen Charakter. In der Übersicht siehst du alle Schritte. Du kannst jederzeit zurückspringen und Dinge ändern – dein Fortschritt wird automatisch gespeichert.</p>
         <p class="cc-muted">Tipp: Unterstrichene Begriffe wie Talente oder Zauber kannst du anklicken, um mehr darüber zu lesen.</p></div>
       </div>
       <div class="cc-panel">

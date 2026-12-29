@@ -38,7 +38,7 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           OUT=dist/ascandir-dnd5e-character-creator
           mkdir -p "$OUT/styles"
-          cp -r README.md lang data "$OUT/"
+          cp -r README.md lang data assets "$OUT/"
           cp -r scripts "$OUT/scripts-$VERSION"
           cp styles/creator.css "$OUT/styles/creator-$VERSION.css"
           jq --arg v "$VERSION" '.version = $v | .esmodules = ["scripts-\($v)/main.js"] | .styles = ["styles/creator-\($v).css"]' module.json > "$OUT/module.json"

@@ -731,3 +731,11 @@ body .ascandir-cc.ascandir-cc:not(.cc-light):not(.theme-light):not(.cc-none) {
 .cc-layout-fokus .cc-card:has(.cc-fk-active), .cc-layout-fokus .cc-choices:has(.cc-fk-active) { border-color: transparent !important; background: transparent !important; box-shadow: none !important; padding: 0; }
 .cc-layout-fokus .cc-card:has(.cc-fk-active) > .cc-card-body { padding: 0; }
 .cc-layout-fokus .cc-fk-inner:has(.cc-fk-active) { padding-top: 12px; }
+
+/* Ascandir-Rune (eigenes Zeichen, als Maske – nimmt die Textfarbe an); gleiche Regel wie im Ascandir Manager */
+.ascandir-rune::before {
+  content: ""; display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; background-color: currentColor;
+  -webkit-mask: url("../assets/ascandir-rune.svg") center / contain no-repeat; mask: url("../assets/ascandir-rune.svg") center / contain no-repeat;
+}
+.cc-intro-icon .ascandir-rune, .cc-loading-emblem .ascandir-rune { font-size: 1em; line-height: 1; }
+.ascandir-cc:not(.cc-light) .cc-intro-icon, .ascandir-cc:not(.cc-light) .cc-loading-emblem { background: var(--cc-panel-2); color: var(--cc-gold); box-shadow: 0 0 0 1px var(--cc-gold); }
