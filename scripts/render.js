@@ -75,7 +75,9 @@ function renderTag(inner) {
 
 /** Entfernt alle Tags (für Klartext, z. B. Suchindex oder Foundry-Beschreibung ohne Links). */
 export function stripTags(str) {
-  return renderText(str).replace(/<[^>]+>/g, "");
+  // Reiner Text: Tags entfernen und HTML-Zeichen zurückwandeln (sonst erscheint z. B. "Sentry&#39;s Rest")
+  return renderText(str).replace(/<[^>]+>/g, "")
+    .replace(/&#39;|&#x27;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
 /**

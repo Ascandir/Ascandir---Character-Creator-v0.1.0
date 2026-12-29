@@ -390,6 +390,9 @@ export function tr(text, lang = getLang()) {
   if (!compiled) compile();
   let s = String(text);
   if (!/[A-Za-zÄÖÜäöüß]/.test(s)) return s;
+  // Ganzer Text ist ein bekannter Satz → direkt übersetzen (vor den Mustern wie „{x} wählen“)
+  const core = s.trim();
+  if (compiled.phrases[core]) return s.replace(core, compiled.phrases[core]);
   // Ganze Sätze zuerst, damit Teile davon nicht vorher einzeln ersetzt werden
   s = s.replace(compiled.longRe, (m) => compiled.phrases[m] ?? m);
   // Ganze Sätze mit Platzhaltern (Platzhalter selbst werden mitübersetzt)
