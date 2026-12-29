@@ -3,7 +3,7 @@
  * Liest den Actor ein, ordnet seine Klassen den Katalog-Einträgen zu und berechnet,
  * was auf der neuen Klassenstufe dazukommt.
  */
-import { takenFromLog } from "./state.js";
+import { takenFromLog, optionGrants } from "./state.js";
 import { keyOf } from "./data/fivetools.js";
 import { Catalog } from "./data/content.js";
 import { packCasting } from "./data/packs.js";
@@ -224,6 +224,7 @@ export function deriveLevelUp(app) {
         }
       }
       curCh = null;
+      if (ch.type === "option") for (const g of optionGrants(ch, v)) grant(g.type, g.key, c.label);
       if (ch.type === "ability") applyAbility(bonus, v, ch.alts);
       if (ch.type === "asi" && v?.mode !== "feat") for (const [a, n] of Object.entries(v?.picks ?? {})) bonus[a] += Number(n) || 0;
     }

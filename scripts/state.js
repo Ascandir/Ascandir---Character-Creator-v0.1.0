@@ -359,6 +359,7 @@ export function derive(state, catalog, settings) {
         }
       }
       curCh = null;
+      if (ch.type === "option") for (const g of optionGrants(ch, v)) grant(g.type, g.key, c.label);
       if (ch.type === "ability") applyAbility(bonus, v, ch.alts);
       if (ch.type === "asi" && v?.mode !== "feat") for (const [a, n] of Object.entries(v?.picks ?? {})) bonus[a] += Number(n) || 0;
     }
@@ -580,6 +581,27 @@ export function takenFromLog(log, choiceIds) {
     for (const t of ["skill", "tool", "language", "weapon", "resist"]) m[t] = new Map();
     for (const e of log) if (e.ch !== id && m[e.type] && !m[e.type].has(e.key)) m[e.type].set(e.key, e.origin);
     out[id] = m;
+  }
+  return out;
+}
+
+/**
+ * Übungen aus gewählten Klassenoptionen (z. B. Primal Order „Warden“, Divine Order „Protector“).
+ * 5e.tools beschreibt sie nur im Text – daher aus dem Text gelesen.
+ */
+export function optionGrants(ch, v) {
+  const out = [];
+  for (const val of Array.isArray(v) ? v : []) {
+    const o = ch.options?.find((x) => `${x.kind}::${x.ref}` === val);
+    if (!o) continue;
+    const t = JSON.stringify(o.entries ?? []).replace(/\{@\w+ ([^|}]+)[^}]*\}/g, "$1").toLowerCase();
+    if (!/(proficien|training|übung)/.test(t)) continue;
+    if (/martial weapons/.test(t)) out.push({ type: "weapon", key: "mar" });
+    if (/simple weapons/.test(t)) out.push({ type: "weapon", key: "sim" });
+    if (/light armor/.test(t)) out.push({ type: "armor", key: "lgt" });
+    if (/medium armor/.test(t)) out.push({ type: "armor", key: "med" });
+    if (/heavy armor/.test(t)) out.push({ type: "armor", key: "hvy" });
+    if (/\bshields\b/.test(t)) out.push({ type: "armor", key: "shl" });
   }
   return out;
 }

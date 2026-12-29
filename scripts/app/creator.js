@@ -580,7 +580,7 @@ export class CharacterCreator extends ApplicationV2 {
       if (el.tagName === "INPUT") return;
       // Auswahl-Blöcke ohne eigenes Suchfeld nicht filtern (außer bei Zaubern mit der Suchleiste oben)
       const block = el.closest(".cc-choice");
-      if (block && this.step !== "spells" && !block.querySelector("input[data-search]")) { el.hidden = false; return; }
+      if (block && !["spells", "feats"].includes(this.step) && !block.querySelector("input[data-search]")) { el.hidden = false; return; }
       el.hidden = !!q && !el.dataset.search.includes(q);
     });
   }
